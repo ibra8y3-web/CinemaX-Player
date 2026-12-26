@@ -122,6 +122,9 @@ fun MusicPlayerScreen(
     val isPlaying by musicManager.isPlaying.collectAsState()
     val currentPositionMs by musicManager.currentPositionMs.collectAsState()
     val durationMs by musicManager.durationMs.collectAsState()
+    val audioResumePositions = remember(audioFiles, currentPositionMs, currentPlayingAudio?.id) {
+        audioFiles.associate { it.contentUri to musicManager.getSavedPositionMs(it) }
+    }
     val repeatMode by musicManager.repeatMode.collectAsState()
     val isShuffleEnabled by musicManager.isShuffleEnabled.collectAsState()
     val playbackError by musicManager.playbackError.collectAsState()
@@ -489,6 +492,7 @@ fun MusicPlayerScreen(
                 0 -> AudioListContent(
                     audioList = filteredAudio,
                     currentPlaying = currentPlayingAudio,
+                    resumePositions = audioResumePositions,
                     onPlayAudio = { audio ->
                         val index = filteredAudio.indexOf(audio).coerceAtLeast(0)
                         musicManager.setPlaylist(filteredAudio, index)
@@ -696,7 +700,8 @@ private fun AudioListContent(
     onDeleteAudio: (LocalAudio) -> Unit,
     isSelectionMode: Boolean,
     selectedAudioIds: Set<Long>,
-    onToggleSelection: (Long) -> Unit
+    onToggleSelection: (Long) -> Unit,
+    resumePositions: Map<String, Long> = emptyMap()
 ) {
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -706,6 +711,9 @@ private fun AudioListContent(
         items(audioList, key = { it.id }) { audio ->
             val isSelected = currentPlaying?.id == audio.id
             val isMarkedForDeletion = audio.id in selectedAudioIds
+            val savedPositionMs = resumePositions[audio.contentUri] ?: 0L
+            val hasResumeProgress = savedPositionMs > 3_000L &&
+                (audio.durationMs <= 0L || savedPositionMs < audio.durationMs - 3_000L)
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(
@@ -781,6 +789,15 @@ private fun AudioListContent(
                             ) {
                                 Text(audio.format, color = Color(0xFF22E3FF), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
+                        }
+                        if (hasResumeProgress) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "استكمال من ${MediaScanner.formatDuration(savedPositionMs)}",
+                                color = Color(0xFFB79BFF),
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
                         }
                     }
 
