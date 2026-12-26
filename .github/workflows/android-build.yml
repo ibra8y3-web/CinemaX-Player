@@ -328,7 +328,7 @@ jobs:
           mapfile -t apk_files < <(find release-assets -maxdepth 1 -type f -name '*.apk' -print | sort)
           if [[ "${#apk_files[@]}" -ne 4 ]]; then
             echo "::error::Expected exactly 4 Debug APK files (one per ABI), found ${#apk_files[@]}."
-            printf '%s\\n' "${apk_files[@]}"
+            printf '%s\n' "${apk_files[@]}"
             exit 1
           fi
 
@@ -369,9 +369,9 @@ jobs:
           Download the APK that matches your device architecture. Verify downloaded files with `SHA256SUMS.txt`.
           EOF
 
-          gh release create "$tag" "${apk_files[@]}" release-assets/SHA256SUMS.txt \\
-            --repo "$GITHUB_REPOSITORY" \\
-            --target "$GITHUB_SHA" \\
-            --title "$title" \\
-            --notes-file release-notes.md \\
+          gh release create "$tag" "${apk_files[@]}" release-assets/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$title" \
+            --notes-file release-notes.md \
             --latest
