@@ -123,7 +123,7 @@ fun MusicPlayerScreen(
     val currentPositionMs by musicManager.currentPositionMs.collectAsState()
     val durationMs by musicManager.durationMs.collectAsState()
     val audioResumePositions = remember(audioFiles, currentPositionMs, currentPlayingAudio?.id) {
-        audioFiles.associate { it.contentUri to musicManager.getSavedPositionMs(it) }
+        audioFiles.associate { it.contentUri.toString() to musicManager.getSavedPositionMs(it) }
     }
     val repeatMode by musicManager.repeatMode.collectAsState()
     val isShuffleEnabled by musicManager.isShuffleEnabled.collectAsState()
@@ -711,7 +711,7 @@ private fun AudioListContent(
         items(audioList, key = { it.id }) { audio ->
             val isSelected = currentPlaying?.id == audio.id
             val isMarkedForDeletion = audio.id in selectedAudioIds
-            val savedPositionMs = resumePositions[audio.contentUri] ?: 0L
+            val savedPositionMs = resumePositions[audio.contentUri.toString()] ?: 0L
             val hasResumeProgress = savedPositionMs > 3_000L &&
                 (audio.durationMs <= 0L || savedPositionMs < audio.durationMs - 3_000L)
             Card(
