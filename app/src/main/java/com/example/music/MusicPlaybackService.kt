@@ -9,8 +9,6 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -43,42 +41,38 @@ class MusicPlaybackService : MediaSessionService() {
         super.onCreate()
         createNotificationChannel()
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .setUsage(C.USAGE_MEDIA)
-            .build()
+        // Reuse the manager's player: creating a second ExoPlayer here would
+        // replace and release the player that already loaded the selected song.
+        val manager = MusicPlayerManager.getInstance(this)
+        val player = manager.getPlayer().apply {
+            volume = 1.0f
+            addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    Log.e(TAG, "Player error [${error.errorCode}]: ${error.message}", error)
+                }
 
-        val player = ExoPlayer.Builder(this)
-            .setAudioAttributes(audioAttributes, true)
-            .build().apply {
-                volume = 1.0f
-                addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        Log.e(TAG, "Player error [${error.errorCode}]: ${error.message}", error)
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    val stateStr = when (playbackState) {
+                        Player.STATE_IDLE -> "STATE_IDLE"
+                        Player.STATE_BUFFERING -> "STATE_BUFFERING"
+                        Player.STATE_READY -> "STATE_READY"
+                        Player.STATE_ENDED -> "STATE_ENDED"
+                        else -> "UNKNOWN"
                     }
+                    Log.d(TAG, "Playback state changed: $stateStr, isPlaying: $isPlaying")
+                }
 
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        val stateStr = when (playbackState) {
-                            Player.STATE_IDLE -> "STATE_IDLE"
-                            Player.STATE_BUFFERING -> "STATE_BUFFERING"
-                            Player.STATE_READY -> "STATE_READY"
-                            Player.STATE_ENDED -> "STATE_ENDED"
-                            else -> "UNKNOWN"
-                        }
-                        Log.d(TAG, "Playback state changed: $stateStr, isPlaying: $isPlaying")
-                    }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    Log.d(TAG, "onIsPlayingChanged: $isPlaying")
+                    updateForegroundNotification()
+                }
 
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        Log.d(TAG, "onIsPlayingChanged: $isPlaying")
-                        updateForegroundNotification()
-                    }
-
-                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        Log.d(TAG, "MediaItem transition: ${mediaItem?.mediaMetadata?.title}, reason: $reason")
-                        updateForegroundNotification()
-                    }
-                })
-            }
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    Log.d(TAG, "MediaItem transition: ${mediaItem?.mediaMetadata?.title}, reason: $reason")
+                    updateForegroundNotification()
+                }
+            })
+        }
 
         exoPlayer = player
 
@@ -94,7 +88,7 @@ class MusicPlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
 
-        MusicPlayerManager.getInstance(this).attachPlayer(player)
+        manager.attachPlayer(player)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
