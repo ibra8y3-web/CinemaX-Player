@@ -111,7 +111,7 @@ class MusicPlaybackService : MediaSessionService() {
             ACTION_NEXT -> MusicPlayerManager.getInstance(this).playNext()
             ACTION_PREV -> MusicPlayerManager.getInstance(this).playPrevious()
             ACTION_STOP -> {
-                exoPlayer?.pause()
+                MusicPlayerManager.getInstance(this).stop(stopService = false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
