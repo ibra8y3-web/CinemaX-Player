@@ -355,7 +355,7 @@ fun RadioScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("الراديو", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("أكثر من 45 ألف محطة من كل العالم", color = Color(0xDDFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("محطات إذاعية من كل العالم", color = Color(0xDDFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(
                     onClick = { showSleepTimerDialog = true },
