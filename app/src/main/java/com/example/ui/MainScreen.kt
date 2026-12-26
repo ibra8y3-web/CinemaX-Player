@@ -154,6 +154,12 @@ fun MainScreen(
         }
     }
 
+    // On a fresh launch, go straight to the library when an unfinished video
+    // is available so the draggable Resume action is immediately reachable.
+    LaunchedEffect(lastResumableVideo?.videoUri) {
+        if (lastResumableVideo != null) showGateway = false
+    }
+
     LaunchedEffect(incomingShareRequest?.id) {
         if (incomingShareRequest != null) {
             currentTab = NavTab.TOOLS
