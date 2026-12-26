@@ -1,5 +1,6 @@
 package com.example.sharing
 
+import java.security.SecureRandom
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.text.format.Formatter
@@ -35,6 +36,9 @@ class LocalHttpShareServer(private val context: Context) {
     private val _serverUrl = MutableStateFlow<String?>(null)
     val serverUrl: StateFlow<String?> = _serverUrl
 
+    /** Random per start; every request must carry it, so only people given the link get in. */
+    private var token = ""
+
     private var videoListProvider: () -> List<LocalVideo> = { emptyList() }
 
     fun setVideosProvider(provider: () -> List<LocalVideo>) {
@@ -44,16 +48,21 @@ class LocalHttpShareServer(private val context: Context) {
     fun start(port: Int = 8080) {
         if (_isRunning.value) return
 
-        serverJob = scope.launch {
-            try {
-                serverSocket = ServerSocket(port)
-                val ip = getDeviceIpAddress()
-                val url = "http://$ip:$port"
-                _serverUrl.value = url
-                _isRunning.value = true
+        token = ByteArray(8).also { SecureRandom().nextBytes(it) }
+            .joinToString("") { "%02x".format(it) }
+        // Published before returning so that callers such as Cast get the right address.
+        _serverUrl.value = "http://${getDeviceIpAddress()}:$port/$token"
+        _isRunning.value = true
 
-                while (_isRunning.value && serverSocket?.isClosed == false) {
-                    val clientSocket = serverSocket?.accept() ?: break
+        serverJob = scope.launch {
+            var mine: ServerSocket? = null
+            try {
+                val server = ServerSocket(port)
+                mine = server
+                serverSocket = server
+
+                while (_isRunning.value && !server.isClosed) {
+                    val clientSocket = server.accept()
                     launch {
                         handleClient(clientSocket)
                     }
@@ -61,7 +70,9 @@ class LocalHttpShareServer(private val context: Context) {
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
-                stop()
+                runCatching { mine?.close() }
+                // Do not shut down a newer server that replaced this one.
+                if (serverSocket === mine) stop()
             }
         }
     }
@@ -100,10 +111,17 @@ class LocalHttpShareServer(private val context: Context) {
             }
 
             if (method.equals("GET", ignoreCase = true)) {
-                if (path == "/" || path.startsWith("/index")) {
+                val route = if (path == "/$token" || path.startsWith("/$token/")) {
+                    path.removePrefix("/$token").ifEmpty { "/" }
+                } else {
+                    null
+                }
+                if (route == null) {
+                    sendNotFound(out)
+                } else if (route == "/" || route.startsWith("/index")) {
                     serveHtmlIndex(out)
-                } else if (path.startsWith("/stream/")) {
-                    val videoIdStr = path.substringAfter("/stream/").substringBefore("?")
+                } else if (route.startsWith("/stream/")) {
+                    val videoIdStr = route.substringAfter("/stream/").substringBefore("?")
                     val videoId = videoIdStr.toLongOrNull()
                     val video = videoListProvider().find { it.id == videoId }
                     if (video != null && video.path.isNotEmpty() && File(video.path).exists()) {
@@ -221,7 +239,7 @@ class LocalHttpShareServer(private val context: Context) {
                 append("<p style='text-align:center;grid-column:1/-1;'>لا توجد فيديوهات متاحة للمشاركة حالياً.</p>")
             } else {
                 for (v in videos) {
-                    val streamUrl = "/stream/${v.id}"
+                    val streamUrl = "/$token/stream/${v.id}"
                     append("""
                         <div class="card">
                             <div>
@@ -229,7 +247,7 @@ class LocalHttpShareServer(private val context: Context) {
                                 <div class="meta">
                                     <span class="badge">${escapeHtml(v.aiCategory)}</span>
                                     <span>${v.resolution}</span> • 
-                                    <span>${v.folderName}</span>
+                                    <span>${escapeHtml(v.folderName)}</span>
                                 </div>
                             </div>
                             <div class="btn-group">

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.theme.cinemaBackground
 
 import android.widget.Toast
@@ -170,7 +172,7 @@ fun VaultScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "يتم اشتقاق مفتاح التشفير من هذا الرمز بواسطة خوارزمية SHA-256 لحماية ملفاتك من أي اختراق",
+                            text = "يتم اشتقاق مفتاح التشفير من هذا الرمز بواسطة خوارزمية PBKDF2. كلما كان الرمز أطول كانت الحماية أقوى",
                             color = Color(0xFFA9B4D6),
                             fontSize = 12.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -212,12 +214,15 @@ fun VaultScreen(
                         Button(
                             onClick = {
                                 if (newPin.length >= 4 && newPin == confirmPin) {
-                                    val hash = VaultCryptoManager.hashPin(newPin)
-                                    prefsManager.setVaultPinHash(hash)
-                                    isSettingUpPin = false
-                                    isUnlocked = true
-                                    currentSessionPin = newPin
-                                    Toast.makeText(context, "تم حفظ الرمز السري بنجاح", Toast.LENGTH_SHORT).show()
+                                    val pin = newPin
+                                    scope.launch {
+                                        val hash = withContext(Dispatchers.Default) { VaultCryptoManager.hashPin(pin) }
+                                        prefsManager.setVaultPinHash(hash)
+                                        isSettingUpPin = false
+                                        isUnlocked = true
+                                        currentSessionPin = pin
+                                        Toast.makeText(context, "تم حفظ الرمز السري بنجاح", Toast.LENGTH_SHORT).show()
+                                    }
                                 } else {
                                     Toast.makeText(context, "الرمز غير متطابق أو أقل من 4 أرقام", Toast.LENGTH_SHORT).show()
                                 }
@@ -279,11 +284,17 @@ fun VaultScreen(
                                 if (it.length <= 6) {
                                     enteredPin = it
                                     if (it.length >= 4) {
+                                        val typed = it
                                         val storedHash = prefsManager.getVaultPinHash()
-                                        if (VaultCryptoManager.verifyPin(it, storedHash)) {
-                                            isUnlocked = true
-                                            currentSessionPin = it
-                                            Toast.makeText(context, "تم فتح الخزنة المشفرة بنجاح", Toast.LENGTH_SHORT).show()
+                                        scope.launch {
+                                            val ok = withContext(Dispatchers.Default) {
+                                                VaultCryptoManager.verifyPin(typed, storedHash)
+                                            }
+                                            if (ok && !isUnlocked) {
+                                                isUnlocked = true
+                                                currentSessionPin = typed
+                                                Toast.makeText(context, "تم فتح الخزنة المشفرة بنجاح", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     }
                                 }
@@ -304,12 +315,18 @@ fun VaultScreen(
                         Button(
                             onClick = {
                                 val storedHash = prefsManager.getVaultPinHash()
-                                if (VaultCryptoManager.verifyPin(enteredPin, storedHash)) {
-                                    isUnlocked = true
-                                    currentSessionPin = enteredPin
-                                    Toast.makeText(context, "تم فتح الخزنة المشفرة بنجاح", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "رمز PIN غير صحيح", Toast.LENGTH_SHORT).show()
+                                val typed = enteredPin
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.Default) {
+                                        VaultCryptoManager.verifyPin(typed, storedHash)
+                                    }
+                                    if (ok) {
+                                        isUnlocked = true
+                                        currentSessionPin = typed
+                                        Toast.makeText(context, "تم فتح الخزنة المشفرة بنجاح", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "رمز PIN غير صحيح", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22E3FF), contentColor = Color(0xFF0E1230)),

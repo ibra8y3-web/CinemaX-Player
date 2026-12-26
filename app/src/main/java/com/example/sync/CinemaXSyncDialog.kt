@@ -1,5 +1,6 @@
 package com.example.sync
 
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -93,6 +94,9 @@ fun CinemaXSyncDialog(
     var generatedCloudPin by remember { mutableStateOf<String?>(null) }
     var isUploadingToCloud by remember { mutableStateOf(false) }
     var cloudUploadError by remember { mutableStateOf<String?>(null) }
+
+    var exportPassword by remember { mutableStateOf("") }
+    var importPassword by remember { mutableStateOf("") }
 
     // Import States
     var inputCodeOrPin by remember { mutableStateOf("") }
@@ -309,6 +313,16 @@ fun CinemaXSyncDialog(
                                             }
                                         }
                                     } else {
+                                        OutlinedTextField(
+                                            value = exportPassword,
+                                            onValueChange = { exportPassword = it },
+                                            label = { Text("كلمة سر للنسخة (8 أحرف على الأقل)", color = Color(0xFFA9B4D6), fontSize = 11.sp) },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            singleLine = true,
+                                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
                                         Button(
                                             onClick = {
                                                 if (exportPayload != null) {
@@ -316,7 +330,7 @@ fun CinemaXSyncDialog(
                                                     cloudUploadError = null
                                                     scope.launch {
                                                         val syncCode = CinemaXSyncEngine.compressToSyncCode(exportPayload!!)
-                                                        val result = CinemaXSyncEngine.uploadToCloudRelay(syncCode)
+                                                        val result = CinemaXSyncEngine.uploadToCloudRelay(syncCode, exportPassword)
                                                         result.onSuccess { pin ->
                                                             generatedCloudPin = pin
                                                             isUploadingToCloud = false
@@ -328,7 +342,7 @@ fun CinemaXSyncDialog(
                                                     }
                                                 }
                                             },
-                                            enabled = !isUploadingToCloud,
+                                            enabled = !isUploadingToCloud && exportPassword.length >= CinemaXSyncEngine.MIN_PASSWORD_LENGTH,
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22E3FF), contentColor = Color(0xFF0E1230)),
                                             shape = RoundedCornerShape(8.dp),
                                             modifier = Modifier.fillMaxWidth().testTag("generate_cloud_pin_btn")
@@ -364,11 +378,11 @@ fun CinemaXSyncDialog(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Default.Share, contentDescription = null, tint = Color(0xFFFFC857), modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("كود المزامنة المشفر الكامل (بدون نت 100%):", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text("كود المزامنة الكامل (بدون نت):", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "كود مضغوط بنظام GZIP مشفر يحتوي كامل بياناتك ويمكن لصقه مباشرة دون الحاجة لأي اتصال بالإنترنت.",
+                                        text = "كود مضغوط يحتوي بياناتك وغير مشفر، فلا ترسله لأحد لا تثق به.",
                                         color = Color(0xFFA9B4D6),
                                         fontSize = 11.sp
                                     )
@@ -379,7 +393,7 @@ fun CinemaXSyncDialog(
                                                 val syncCode = CinemaXSyncEngine.compressToSyncCode(exportPayload!!)
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                                 clipboard.setPrimaryClip(ClipData.newPlainText("CinemaX Universal Sync Code", syncCode))
-                                                Toast.makeText(context, "تم نسخ كود المزامنة المشفر الشامل بنجاح! 📋", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "تم نسخ كود المزامنة الشامل بنجاح! 📋", Toast.LENGTH_SHORT).show()
                                             }
                                         },
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFC857)),
@@ -442,6 +456,16 @@ fun CinemaXSyncDialog(
                         fontSize = 12.sp
                     )
 
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = importPassword,
+                        onValueChange = { importPassword = it },
+                        label = { Text("كلمة سر النسخة السحابية", color = Color(0xFFA9B4D6), fontSize = 11.sp) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
@@ -503,7 +527,7 @@ fun CinemaXSyncDialog(
                                 fetchedPayload = null
                                 restoreSuccessMessage = null
                                 scope.launch {
-                                    val result = CinemaXSyncEngine.fetchFromCloudRelay(inputCodeOrPin)
+                                    val result = CinemaXSyncEngine.fetchFromCloudRelay(inputCodeOrPin, importPassword)
                                     result.onSuccess { payload ->
                                         fetchedPayload = payload
                                         isFetchingImport = false

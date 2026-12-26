@@ -157,7 +157,7 @@ class PrayerTimesManager(private val context: Context) : SensorEventListener, Lo
     private val prefs = context.getSharedPreferences("nova_prayer_prefs", Context.MODE_PRIVATE)
     private val _adhanTakbirOnly = MutableStateFlow(prefs.getBoolean("adhan_takbir_only", false))
     val adhanTakbirOnly: StateFlow<Boolean> = _adhanTakbirOnly.asStateFlow()
-    private val _adhanTakbirCount = MutableStateFlow(prefs.getInt("adhan_takbir_count", 2).coerceIn(2, 3))
+    private val _adhanTakbirCount = MutableStateFlow(if (prefs.getInt("adhan_takbir_count", 2) >= 3) 4 else 2)
     val adhanTakbirCount: StateFlow<Int> = _adhanTakbirCount.asStateFlow()
 
     private val _calculationMethod = MutableStateFlow(CalculationMethod.EGYPT)
@@ -288,7 +288,7 @@ class PrayerTimesManager(private val context: Context) : SensorEventListener, Lo
     }
 
     fun setAdhanTakbirCount(count: Int) {
-        val selectedCount = count.coerceIn(2, 3)
+        val selectedCount = if (count >= 3) 4 else 2
         _adhanTakbirCount.value = selectedCount
         _adhanTakbirOnly.value = true
         prefs.edit()
@@ -917,7 +917,17 @@ class PrayerTimesManager(private val context: Context) : SensorEventListener, Lo
                 .build().apply {
                     volume = (_adhanVolumePercent.value / 100f).coerceIn(0.2f, 1.0f)
                     playWhenReady = true
-                    setMediaItem(MediaItem.fromUri(mediaUri))
+                    // In short mode the preview ends where the alarm would.
+                    val endMs = if (_adhanTakbirOnly.value) {
+                        AdhanVoicesCatalog.takbirEndMs(voice, _adhanTakbirCount.value)
+                    } else 0L
+                    val item = MediaItem.Builder().setUri(mediaUri)
+                    if (endMs > 0L) {
+                        item.setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder().setEndPositionMs(endMs).build()
+                        )
+                    }
+                    setMediaItem(item.build())
                     addListener(object : Player.Listener {
                         override fun onIsPlayingChanged(playing: Boolean) {
                             _isPlayingAdhanPreview.value = playing

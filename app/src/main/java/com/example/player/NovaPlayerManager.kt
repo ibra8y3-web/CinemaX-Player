@@ -71,6 +71,7 @@ class NovaPlayerManager(private val context: Context) {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var progressJob: Job? = null
     private var playRequestSerial = 0L
+    private var lastSavedHistory: Pair<String, Long>? = null
     private var networkMonitorJob: Job? = null
 
     var exoPlayer: ExoPlayer? = null
@@ -303,6 +304,13 @@ class NovaPlayerManager(private val context: Context) {
             .setBandwidthMeter(bMeter)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
             .build().apply {
             addListener(object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -887,6 +895,12 @@ class NovaPlayerManager(private val context: Context) {
     ) {
         initPlayer()
         cancelAutoPlay()
+        com.example.music.MusicPlayerManager.getInstance(context).stopForExternalAudio()
+        com.example.radio.RadioPlayerManager.getInstance(context).stopForExternalAudio()
+        // Pause the old item while _videoUri still names it, otherwise the pause callback
+        // saves the old position under the new video.
+        exoPlayer?.pause()
+        _durationMs.value = 0L
         _playbackError.value = null
         _videoUri.value = uriString
         _videoTitle.value = title
@@ -1392,6 +1406,8 @@ class NovaPlayerManager(private val context: Context) {
 
     private fun saveCurrentHistory(pos: Long) {
         if (_isLive.value || _videoUri.value.isBlank() || pos <= 1_000L) return
+        // Decrypted vault copies must never reach history, or Resume would open them without the PIN.
+        if (_videoUri.value.contains("/vault_playback/")) return
 
         // Snapshot on the caller thread so a later player switch cannot associate
         // the old position with the newly selected video's URI or title.
@@ -1399,6 +1415,9 @@ class NovaPlayerManager(private val context: Context) {
         val title = _videoTitle.value
         val duration = _durationMs.value
         val safePosition = pos.coerceAtLeast(0L)
+        // Re-saving an idle video must not make it look newer than music played after it.
+        if (lastSavedHistory == uri to safePosition) return
+        lastSavedHistory = uri to safePosition
 
         scope.launch(Dispatchers.IO) {
             try {
@@ -1419,6 +1438,7 @@ class NovaPlayerManager(private val context: Context) {
         if (!_isLive.value) {
             saveCurrentHistory(exoPlayer?.currentPosition ?: _currentPositionMs.value)
         }
+        playRequestSerial++ // drop any play request still waiting on the database
         cancelAutoPlay()
         stopProgressTracker()
         try {

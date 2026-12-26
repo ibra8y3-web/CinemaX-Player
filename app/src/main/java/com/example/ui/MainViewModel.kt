@@ -96,6 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
+        cryptoManager.cleanTempFiles() // decrypted copies left behind if the app was killed
         com.example.quran.QuranRepository.init(application)
         shareServer.setVideosProvider { _videos.value }
         com.example.live.LiveStreamRepository.init(application)
@@ -147,7 +148,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun encryptVideoToVault(video: LocalVideo, pin: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+    fun encryptVideoToVault(
+        video: LocalVideo,
+        pin: String,
+        onSuccess: (MediaScanner.MediaDeleteResult) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (isEncrypting) return
+        isEncrypting = true
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val outputName = "vault_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.enc"
@@ -162,17 +170,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 videoDao.insertVaultItem(item)
 
+                // The encrypted copy is verified and recorded: now remove the original.
+                val deleteResult = mediaScanner.requestDeleteVideo(video)
+
                 // Refresh video list
                 loadLocalVideos()
 
                 viewModelScope.launch(Dispatchers.Main) {
-                    onSuccess()
+                    onSuccess(deleteResult)
                 }
             } catch (e: Exception) {
                 viewModelScope.launch(Dispatchers.Main) {
                     onError(e.message ?: "فشل التشفير")
                 }
+            } finally {
+                isEncrypting = false
             }
+        }
+    }
+
+    @Volatile
+    private var isEncrypting = false
+
+    fun finishVaultOriginalDeletion(video: LocalVideo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            mediaScanner.finalizeDeletion(video)
+            loadLocalVideos()
         }
     }
 

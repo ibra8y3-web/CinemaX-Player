@@ -108,6 +108,7 @@ class MusicPlaybackService : MediaSessionService() {
                 MusicPlayerManager.getInstance(this).stop(stopService = false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+                return START_NOT_STICKY
             }
         }
         updateForegroundNotification()
@@ -129,12 +130,17 @@ class MusicPlaybackService : MediaSessionService() {
         }
     }
 
+    // Keep Media3 from replacing our notification (which has the close button).
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        updateForegroundNotification()
+    }
+
     private fun updateForegroundNotification() {
         val player = exoPlayer ?: return
-        val currentTrack = MusicPlayerManager.getInstance(this).currentTrack.value
+        val currentTrack = MusicPlayerManager.getInstance(this).currentTrack.value ?: return
 
-        val title = currentTrack?.title ?: player.currentMediaItem?.mediaMetadata?.title?.toString() ?: "مشغل الموسيقى"
-        val artist = currentTrack?.artist ?: player.currentMediaItem?.mediaMetadata?.artist?.toString() ?: "مقطع صوتي"
+        val title = currentTrack.title
+        val artist = currentTrack.artist
 
         val openAppIntent = PendingIntent.getActivity(
             this,
@@ -176,14 +182,20 @@ class MusicPlaybackService : MediaSessionService() {
             .setOngoing(player.isPlaying)
             .setSilent(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(R.mipmap.ic_launcher, "السابق", prevPendingIntent)
+            .addAction(android.R.drawable.ic_media_previous, "السابق", prevPendingIntent)
             .addAction(
-                R.mipmap.ic_launcher,
+                if (player.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 if (player.isPlaying) "إيقاف مؤقت" else "تشغيل",
                 playPausePendingIntent
             )
-            .addAction(R.mipmap.ic_launcher, "التالي", nextPendingIntent)
-            .addAction(R.mipmap.ic_launcher, "إغلاق", stopPendingIntent)
+            .addAction(android.R.drawable.ic_media_next, "التالي", nextPendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "إغلاق", stopPendingIntent)
+            // A plain notification shows only three actions; MediaStyle keeps the fourth.
+            .setStyle(
+                androidx.media.app.NotificationCompat.MediaStyle()
+                    .setShowActionsInCompactView(0, 1, 3)
+            )
+            .setDeleteIntent(stopPendingIntent)
             .build()
 
         startForeground(NOTIFICATION_ID, notification)

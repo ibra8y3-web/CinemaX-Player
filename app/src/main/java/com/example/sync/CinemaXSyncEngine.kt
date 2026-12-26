@@ -1,5 +1,12 @@
 package com.example.sync
 
+import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import android.content.Context
 import android.os.Build
 import android.util.Base64
@@ -39,6 +46,61 @@ import java.util.zip.GZIPOutputStream
 object CinemaXSyncEngine {
 
     const val SYNC_PROTOCOL_PREFIX = "CXSYNC-V2:"
+    private const val ENCRYPTED_PREFIX = "CXSYNC-E1:"
+    const val MIN_PASSWORD_LENGTH = 8
+    private const val MAX_JSON_BYTES = 10 * 1024 * 1024
+
+    private fun passwordKey(password: String, salt: ByteArray) = SecretKeySpec(
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1")
+            .generateSecret(PBEKeySpec(password.toCharArray(), salt, 200_000, 256))
+            .encoded,
+        "AES"
+    )
+
+    /** AES-256-GCM: "CXSYNC-E1:" + base64(salt | iv | ciphertext and tag). */
+    private fun encryptWithPassword(text: String, password: String): String {
+        val random = SecureRandom()
+        val salt = ByteArray(16).also { random.nextBytes(it) }
+        val iv = ByteArray(12).also { random.nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, passwordKey(password, salt), GCMParameterSpec(128, iv))
+        val bytes = salt + iv + cipher.doFinal(text.toByteArray(StandardCharsets.UTF_8))
+        return ENCRYPTED_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE)
+    }
+
+    /** Returns unencrypted codes unchanged. */
+    private fun decryptIfNeeded(text: String, password: String): String {
+        if (!text.startsWith(ENCRYPTED_PREFIX)) return text
+        require(password.isNotEmpty()) { "هذه النسخة محمية: اكتب كلمة السر أولاً" }
+        val bytes = Base64.decode(text.removePrefix(ENCRYPTED_PREFIX), Base64.NO_WRAP or Base64.URL_SAFE)
+        require(bytes.size > 28) { "النسخة المشفرة تالفة" }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            passwordKey(password, bytes.copyOfRange(0, 16)),
+            GCMParameterSpec(128, bytes.copyOfRange(16, 28))
+        )
+        return try {
+            String(cipher.doFinal(bytes, 28, bytes.size - 28), StandardCharsets.UTF_8)
+        } catch (_: GeneralSecurityException) {
+            throw IllegalArgumentException("كلمة السر غير صحيحة أو النسخة تالفة")
+        }
+    }
+
+    /** Refuses a tiny code that expands into gigabytes. */
+    private fun gunzip(compressed: ByteArray): String {
+        val out = ByteArrayOutputStream()
+        GZIPInputStream(ByteArrayInputStream(compressed)).use { input ->
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                out.write(buffer, 0, read)
+                require(out.size() <= MAX_JSON_BYTES) { "حزمة المزامنة أكبر من المسموح" }
+            }
+        }
+        return out.toString("UTF-8")
+    }
 
     enum class RestoreMode {
         SMART_MERGE,  // Keep existing items, add new items and update newer play positions
@@ -419,29 +481,21 @@ object CinemaXSyncEngine {
      */
     fun parseSyncCode(rawInput: String): CinemaXSyncPayload {
         val trimmed = rawInput.trim()
-        if (trimmed.startsWith(SYNC_PROTOCOL_PREFIX)) {
-            val b64 = trimmed.substring(SYNC_PROTOCOL_PREFIX.length)
-            val compressed = Base64.decode(b64, Base64.NO_WRAP or Base64.URL_SAFE)
-            val bis = ByteArrayInputStream(compressed)
-            val json = GZIPInputStream(bis).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            return jsonToPayload(json)
-        } else if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-            return jsonToPayload(trimmed)
-        } else {
-            // Attempt direct base64 decode if prefix omitted
-            val compressed = Base64.decode(trimmed, Base64.NO_WRAP or Base64.URL_SAFE)
-            val bis = ByteArrayInputStream(compressed)
-            val json = GZIPInputStream(bis).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-            return jsonToPayload(json)
-        }
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) return jsonToPayload(trimmed)
+        // The prefix may have been left out when copying.
+        val b64 = trimmed.removePrefix(SYNC_PROTOCOL_PREFIX)
+        return jsonToPayload(gunzip(Base64.decode(b64, Base64.NO_WRAP or Base64.URL_SAFE)))
     }
 
     /**
      * Uploads the backup to a fast cloud relay (dpaste.org / cl1p.net) and returns an easy 6-character PIN.
      */
-    suspend fun uploadToCloudRelay(syncCode: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun uploadToCloudRelay(syncCode: String, password: String): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val postData = "content=${URLEncoder.encode(syncCode, "UTF-8")}&expiry_days=30&format=url"
+            require(password.length >= MIN_PASSWORD_LENGTH) { "كلمة السر قصيرة" }
+            // The relay is a public paste site: it only ever receives ciphertext.
+            val protectedCode = encryptWithPassword(syncCode, password)
+            val postData = "content=${URLEncoder.encode(protectedCode, "UTF-8")}&expiry_days=30&format=url"
             val postBytes = postData.toByteArray(StandardCharsets.UTF_8)
 
             val url = URL("https://dpaste.org/api/")
@@ -465,7 +519,7 @@ object CinemaXSyncEngine {
                 // Extract PIN slug from URL e.g. "https://dpaste.org/abcde" -> "abcde" -> formatted as "CX-ABCDE"
                 val slug = responseUrl.substringAfterLast("/").trim()
                 if (slug.isNotBlank()) {
-                    val formattedPin = "CX-${slug.uppercase(Locale.ROOT)}"
+                    val formattedPin = "CX-$slug" // paste ids are case sensitive
                     return@withContext Result.success(formattedPin)
                 }
             }
@@ -479,13 +533,13 @@ object CinemaXSyncEngine {
     /**
      * Resolves a 6-digit PIN, short code, or URL from the cloud relay and downloads the payload.
      */
-    suspend fun fetchFromCloudRelay(pinOrUrl: String): Result<CinemaXSyncPayload> = withContext(Dispatchers.IO) {
+    suspend fun fetchFromCloudRelay(pinOrUrl: String, password: String = ""): Result<CinemaXSyncPayload> = withContext(Dispatchers.IO) {
         val clean = pinOrUrl.trim()
 
         // 1. If it's already an offline sync code or raw JSON, decode directly!
-        if (clean.startsWith(SYNC_PROTOCOL_PREFIX) || (clean.startsWith("{") && clean.endsWith("}"))) {
+        if (clean.startsWith(SYNC_PROTOCOL_PREFIX) || clean.startsWith(ENCRYPTED_PREFIX) || (clean.startsWith("{") && clean.endsWith("}"))) {
             return@withContext try {
-                Result.success(parseSyncCode(clean))
+                Result.success(parseSyncCode(decryptIfNeeded(clean, password)))
             } catch (e: Exception) {
                 Result.failure(Exception("صيغة كود المزامنة غير صالحة: ${e.message}"))
             }
@@ -505,7 +559,7 @@ object CinemaXSyncEngine {
         }
 
         try {
-            val targetUrl = "https://dpaste.org/${slug.lowercase(Locale.ROOT)}/raw"
+            val targetUrl = "https://dpaste.org/$slug/raw"
             val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
@@ -517,11 +571,13 @@ object CinemaXSyncEngine {
             if (code == 200) {
                 val downloadedText = conn.inputStream.bufferedReader().use { it.readText().trim() }
                 conn.disconnect()
-                val payload = parseSyncCode(downloadedText)
+                val payload = parseSyncCode(decryptIfNeeded(downloadedText, password))
                 return@withContext Result.success(payload)
             }
             conn.disconnect()
             Result.failure(Exception("لم يتم العثور على حزمة مزامنة بهذا الرمز ($clean). تأكد من صحة الرمز."))
+        } catch (e: IllegalArgumentException) {
+            Result.failure(e) // wrong or missing password
         } catch (e: Exception) {
             Result.failure(Exception("تعذر الاتصال بالسيرفر السحابي: ${e.localizedMessage ?: "تحقق من اتصال الإنترنت"}"))
         }
@@ -581,13 +637,21 @@ object CinemaXSyncEngine {
             }
 
             // 5. Vault items
-            if (payload.vaultItems.isNotEmpty()) {
-                videoDao.insertAllVaultItems(payload.vaultItems)
+            // Imported data is untrusted: only plain vault file names are accepted.
+            val safeVaultItems = payload.vaultItems.filter {
+                it.encryptedFileName.matches(Regex("vault_[A-Za-z0-9_-]+\\.enc"))
+            }
+            if (safeVaultItems.isNotEmpty()) {
+                videoDao.insertAllVaultItems(safeVaultItems)
             }
 
             // 6. Custom Live Channels
-            if (payload.customChannels.isNotEmpty()) {
-                channelDao.insertAll(payload.customChannels)
+            val safeChannels = payload.customChannels.filter { channel ->
+                channel.url.substringBefore("://").lowercase(Locale.ROOT) in
+                    setOf("http", "https", "rtsp", "rtmp")
+            }
+            if (safeChannels.isNotEmpty()) {
+                channelDao.insertAll(safeChannels)
             }
 
             // 7. Radio Favorites
@@ -599,8 +663,7 @@ object CinemaXSyncEngine {
             }
 
             // 8. Settings
-            val playerPrefs = context.getSharedPreferences("nova_player_prefs", Context.MODE_PRIVATE)
-            val editor = playerPrefs.edit()
+            // Only known settings: anything else could replace the vault PIN or corrupt a typed value.
             payload.settings.forEach { (k, v) ->
                 when (k) {
                     "theme_mode" -> prefs.setThemeMode(v)
@@ -608,10 +671,8 @@ object CinemaXSyncEngine {
                     "night_shield" -> prefs.setNightShield(v.toBoolean())
                     "sound_preset" -> prefs.setSoundPreset(v)
                     "ai_enhance" -> prefs.setAiEnhance(v)
-                    else -> editor.putString(k, v)
                 }
             }
-            editor.apply()
 
             val msg = "✅ تمت استعادة ${payload.history.size} فيديو في السجل، و ${payload.favorites.size} في المفضلة، و ${payload.bookmarks.size} علامة مرجعية، وإعدادات المشغل بنجاح!"
             Result.success(msg)

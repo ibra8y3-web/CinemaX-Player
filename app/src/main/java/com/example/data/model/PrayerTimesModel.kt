@@ -42,7 +42,10 @@ data class AdhanVoice(
     val muazzinName: String,
     val rawResId: Int = 0,
     val streamUrl: String = "",
-    val durationSec: Int = 180
+    val durationSec: Int = 180,
+    /** Where the first two / first four "Allahu Akbar" end in this recording. */
+    val takbir2EndMs: Long = 0L,
+    val takbir4EndMs: Long = 0L
 )
 
 enum class AdhanAlarmType(val code: String, val labelAr: String) {

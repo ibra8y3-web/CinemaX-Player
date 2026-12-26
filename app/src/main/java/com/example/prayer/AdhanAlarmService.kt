@@ -12,6 +12,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.VibrationEffect
@@ -30,6 +32,8 @@ class AdhanAlarmService : Service() {
     private var currentPrayerName: String = "الصلاة"
     private var currentCityName: String = ""
     private var currentMuazzinName: String = ""
+    private val handler = Handler(Looper.getMainLooper())
+    private var takbirWatcher: Runnable? = null
     companion object {
         const val CHANNEL_ID = "PRAYER_ADHAN_CHANNEL"
         const val NOTIFICATION_ID = 9001
@@ -68,12 +72,12 @@ class AdhanAlarmService : Service() {
         }
         val voice = AdhanVoicesCatalog.getVoiceById(resolvedId)
         val takbirOnly = prefs.getBoolean("adhan_takbir_only", false)
-        val takbirCount = prefs.getInt("adhan_takbir_count", 2).coerceIn(2, 3)
+        val takbirCount = if (prefs.getInt("adhan_takbir_count", 2) >= 3) 4 else 2
 
         currentPrayerName = prayerName
         currentCityName = cityName
         currentMuazzinName = if (takbirOnly) {
-            "تكبير مستقل • ${if (takbirCount == 2) "مرتان" else "ثلاث مرات"}"
+            "${voice.muazzinName} • الله أكبر ×$takbirCount"
         } else {
             voice.muazzinName
         }
@@ -96,7 +100,7 @@ class AdhanAlarmService : Service() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CinemaX:AdhanWakeLock").apply {
-                val holdDuration = if (takbirOnly) takbirCount * 4_000L + 6_000L else voice.durationSec * 1000L + 30_000L
+                val holdDuration = if (takbirOnly) AdhanVoicesCatalog.takbirEndMs(voice, takbirCount) + 10_000L else voice.durationSec * 1000L + 30_000L
                 acquire(holdDuration)
             }
         } catch (e: Exception) {
@@ -110,7 +114,8 @@ class AdhanAlarmService : Service() {
             triggerGentleVibration()
         }
 
-        playAdhan(voice.rawResId, volumePercent, takbirOnly, takbirCount)
+        val takbirEndMs = if (takbirOnly) AdhanVoicesCatalog.takbirEndMs(voice, takbirCount) else 0L
+        playAdhan(voice.rawResId, volumePercent, takbirEndMs)
 
         val overlayIntent = Intent(this, AdhanOverlayActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -146,18 +151,14 @@ class AdhanAlarmService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun playAdhan(rawResId: Int, volumePercent: Int, takbirOnly: Boolean, takbirCount: Int) {
+    private fun playAdhan(rawResId: Int, volumePercent: Int, takbirEndMs: Long) {
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()
             mediaPlayer = null
 
-            // Takbir mode uses its own short recording; full-Adhan mode uses the selected Muezzin.
-            val resId = if (takbirOnly) {
-                R.raw.takbir_single
-            } else {
-                rawResId.takeIf { it != 0 } ?: R.raw.adhan_makkah
-            }
+            takbirWatcher?.let { handler.removeCallbacks(it) }
+            val resId = rawResId.takeIf { it != 0 } ?: R.raw.adhan_makkah
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val ratio = (volumePercent / 100f).coerceIn(0.2f, 1.0f)
 
@@ -202,36 +203,43 @@ class AdhanAlarmService : Service() {
             mediaPlayer = player
             player?.apply {
                 setVolume(ratio, ratio)
-                var completedTakbirPlays = 0
-                setOnCompletionListener { completedPlayer ->
-                    if (takbirOnly) {
-                        completedTakbirPlays += 1
-                        if (completedTakbirPlays < takbirCount) {
-                            try {
-                                completedPlayer.seekTo(0)
-                                completedPlayer.start()
-                            } catch (error: Exception) {
-                                Log.e("AdhanAlarmService", "Could not repeat Takbir audio", error)
-                                stopSelf()
-                            }
-                        } else {
-                            stopSelf()
-                        }
-                    } else {
-                        stopSelf()
-                    }
-                }
+                setOnCompletionListener { stopSelf() }
                 setOnErrorListener { _, what, extra ->
                     Log.e("AdhanAlarmService", "MediaPlayer error: what=$what extra=$extra")
                     stopSelf()
                     true
                 }
                 start()
-
+                if (takbirEndMs > 0L) stopAt(this, takbirEndMs, ratio)
             }
         } catch (e: Exception) {
             Log.e("AdhanAlarmService", "Error playing Adhan audio", e)
         }
+    }
+
+    /** Stops the muezzin's recording after the chosen takbirs, with a short fade out. */
+    private fun stopAt(player: MediaPlayer, endMs: Long, volume: Float) {
+        val fadeMs = 600L
+        takbirWatcher = object : Runnable {
+            override fun run() {
+                if (mediaPlayer !== player) return
+                try {
+                    val left = endMs - player.currentPosition
+                    if (left <= 0L) {
+                        player.pause()
+                        stopSelf()
+                        return
+                    }
+                    if (left < fadeMs) {
+                        val v = volume * left / fadeMs
+                        player.setVolume(v, v)
+                    }
+                    handler.postDelayed(this, 50L)
+                } catch (e: IllegalStateException) {
+                    Log.e("AdhanAlarmService", "Takbir watcher failed", e)
+                }
+            }
+        }.also { handler.post(it) }
     }
 
     private fun buildNotification(prayerName: String, cityName: String, muazzinName: String): Notification {
@@ -318,6 +326,7 @@ class AdhanAlarmService : Service() {
     }
 
     override fun onDestroy() {
+        takbirWatcher?.let { handler.removeCallbacks(it) }
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()

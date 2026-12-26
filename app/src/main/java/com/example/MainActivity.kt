@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.ui.MainScreen
 import com.example.ui.MainViewModel
@@ -39,7 +40,6 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private var incomingShareRequest by mutableStateOf<IncomingShareRequest?>(null)
     private var hasEnteredPipMode = false
-    private var playbackStoppedForExit = false
 
     companion object {
         const val ACTION_PIP_PLAY_PAUSE = "com.example.cinemax.ACTION_PIP_PLAY_PAUSE"
@@ -302,19 +302,23 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) hasEnteredPipMode = true
         viewModel.setInPipMode(isInPictureInPictureMode)
-        // When Android dismisses the PiP window with its system X, the Activity
-        // is finishing. Stop media here as well as in onDestroy to avoid audio
-        // surviving the PiP dismissal transition.
-        if (!isInPictureInPictureMode && hasEnteredPipMode && isFinishing &&
-            !isChangingConfigurations
+        // Leaving PiP while already stopped means the user pressed X. Expanding back to
+        // full screen keeps the activity started and reaches onResume instead.
+        if (!isInPictureInPictureMode && hasEnteredPipMode &&
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         ) {
-            stopAllPlaybackForExit()
+            stopVideoAfterPipClosed()
         }
     }
 
+    private fun stopVideoAfterPipClosed() {
+        hasEnteredPipMode = false
+        viewModel.playerManager.stopForAppExit()
+        viewModel.setPlayerActive(false)
+        viewModel.setInPipMode(false)
+    }
+
     private fun stopAllPlaybackForExit() {
-        if (playbackStoppedForExit) return
-        playbackStoppedForExit = true
         try {
             viewModel.musicPlayerManager.stop()
             viewModel.radioManager.stop()
@@ -324,12 +328,21 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {}
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Returning from PiP to full screen: forget the PiP session.
+        if (!isInPictureInPictureModeCompat()) hasEnteredPipMode = false
+    }
+
+    private fun isInPictureInPictureModeCompat(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+
     override fun onStop() {
-        // PiP's system close action may move through onStop before onDestroy.
-        if (hasEnteredPipMode && isFinishing && !isChangingConfigurations) {
-            stopAllPlaybackForExit()
-        }
         super.onStop()
+        // Some devices report onStop after leaving PiP, others before (handled above).
+        if (hasEnteredPipMode && !isInPictureInPictureModeCompat() && !isChangingConfigurations) {
+            stopVideoAfterPipClosed()
+        }
     }
 
     override fun onDestroy() {

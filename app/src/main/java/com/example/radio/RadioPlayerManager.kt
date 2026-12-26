@@ -272,7 +272,7 @@ class RadioPlayerManager(private val context: Context) {
 
     fun playStation(station: RadioStation) {
         // Keep the audio route exclusive: never leave music and radio fighting for focus.
-        MusicPlayerManager.getInstance(context).pauseForRadioPlayback()
+        MusicPlayerManager.getInstance(context).stopForExternalAudio()
         _currentStation.value = station
         _playbackError.value = null
         _isLoading.value = true
@@ -312,19 +312,12 @@ class RadioPlayerManager(private val context: Context) {
         }
     }
 
-    /** Explicit pause used when another audio app inside CinemaX takes audio focus. */
-    fun pauseForExternalAudio() {
-        autoRetryJob?.cancel()
-        wasPlayingBeforeNetworkLost = false
-        val player = exoPlayer
-        if (player != null && (player.isPlaying || player.playWhenReady)) {
-            player.pause()
-            player.playWhenReady = false
-        }
-        _isLoading.value = false
-        _playbackError.value = null
-        stopDataTracker()
-        updateForegroundService()
+    /**
+     * Music or video is taking over: close the radio completely (player, mini bar and
+     * notification). Does nothing when no station was ever opened.
+     */
+    fun stopForExternalAudio() {
+        if (_currentStation.value != null) stop()
     }
 
     /** Explicit resume; rebuild the current item if the previous stream ended or errored. */
@@ -348,7 +341,7 @@ class RadioPlayerManager(private val context: Context) {
             return
         }
 
-        MusicPlayerManager.getInstance(context).pauseForRadioPlayback()
+        MusicPlayerManager.getInstance(context).stopForExternalAudio()
         player.volume = 1.0f
         player.playWhenReady = true
         player.play()
@@ -523,6 +516,8 @@ class RadioPlayerManager(private val context: Context) {
     }
 
     private fun updateForegroundService() {
+        // Without a station the service would post a default "Quran radio" notification.
+        if (_currentStation.value == null) return
         val intent = Intent(context, RadioPlaybackService::class.java).apply {
             action = RadioPlaybackService.ACTION_UPDATE
             _currentStation.value?.let {

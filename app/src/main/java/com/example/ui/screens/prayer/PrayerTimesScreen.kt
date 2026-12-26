@@ -874,6 +874,8 @@ private fun AdhanSettingsAndVoicesTabContent(
     val takbirCount by prayerManager.adhanTakbirCount.collectAsState()
     val vibrationEnabled by prayerManager.adhanVibrationEnabled.collectAsState()
 
+    val calculationMethod by prayerManager.calculationMethod.collectAsState()
+
     var voiceForPerPrayerAssignment by remember { mutableStateOf<AdhanVoice?>(null) }
     val allVoices = AdhanVoicesCatalog.voices
 
@@ -948,20 +950,20 @@ private fun AdhanSettingsAndVoicesTabContent(
                         Card(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { prayerManager.setAdhanTakbirCount(3) }
-                                .testTag("adhan_mode_takbir_3"),
+                                .clickable { prayerManager.setAdhanTakbirCount(4) }
+                                .testTag("adhan_mode_takbir_4"),
                             shape = RoundedCornerShape(10.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = if (takbirOnly && takbirCount == 3) Color(0xFF194D4A) else Color(0xFF141943)
+                                containerColor = if (takbirOnly && takbirCount == 4) Color(0xFF194D4A) else Color(0xFF141943)
                             ),
                             border = BorderStroke(
                                 1.dp,
-                                if (takbirOnly && takbirCount == 3) Color(0xFF2EE6A6) else Color(0xFF363D80)
+                                if (takbirOnly && takbirCount == 4) Color(0xFF2EE6A6) else Color(0xFF363D80)
                             )
                         ) {
                             Text(
-                                "الله أكبر ×3",
-                                color = if (takbirOnly && takbirCount == 3) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
+                                "الله أكبر ×4",
+                                color = if (takbirOnly && takbirCount == 4) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
@@ -972,14 +974,36 @@ private fun AdhanSettingsAndVoicesTabContent(
                     if (takbirOnly) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            "يستخدم تسجيلًا مستقلًا لعبارة «الله أكبر» ويكررها بالعدد المحدد. الأذان الكامل يظل من تسجيل المؤذن المختار.",
+                            "يُشغَّل أول التكبيرات بصوت المؤذن المختار ثم يتوقف. زر «استماع» يعرض نفس المقطع.",
                             color = Color(0xFFA9B4D6),
                             fontSize = 10.sp
                         )
+                    }
+                }
+            }
+        }
+
+        // Prayer time calculation method.
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1F4A)),
+                border = BorderStroke(1.dp, Color(0xFF272D66)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text("طريقة حساب مواقيت الصلاة", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    com.example.data.model.CalculationMethod.values().forEach { method ->
+                        val selected = method == calculationMethod
                         Text(
-                            "مصدر التسجيل: Assem Khidhr • Wikimedia Commons • CC BY-SA 4.0",
-                            color = Color(0xFF8B96BD),
-                            fontSize = 9.sp
+                            text = if (selected) "✓ ${method.titleAr}" else method.titleAr,
+                            color = if (selected) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { prayerManager.setCalculationMethod(method) }
+                                .padding(vertical = 8.dp)
                         )
                     }
                 }

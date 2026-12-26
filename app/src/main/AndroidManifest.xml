@@ -83,7 +83,7 @@
 
         <activity
             android:name=".prayer.AdhanOverlayActivity"
-            android:exported="true"
+            android:exported="false"
             android:showOnLockScreen="true"
             android:turnScreenOn="true"
             android:excludeFromRecents="true"
@@ -92,7 +92,7 @@
 
         <receiver
             android:name=".prayer.AdhanAlarmReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />

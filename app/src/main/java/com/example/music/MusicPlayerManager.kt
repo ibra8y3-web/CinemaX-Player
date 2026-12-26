@@ -184,8 +184,9 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
 
     fun playTrack(audio: LocalAudio) {
         persistCurrentPosition(force = true)
-        RadioPlayerManager.getInstance(appContext).pauseForExternalAudio()
+        RadioPlayerManager.getInstance(appContext).stopForExternalAudio()
         _currentTrack.value = audio
+        markLastPlayed()
         _playbackError.value = null
 
         val player = ensurePlayer()
@@ -226,7 +227,7 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
         if (player.isPlaying) {
             player.pause()
         } else {
-            RadioPlayerManager.getInstance(appContext).pauseForExternalAudio()
+            RadioPlayerManager.getInstance(appContext).stopForExternalAudio()
             player.volume = 1.0f
             player.play()
             startMusicService()
@@ -234,22 +235,29 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
     }
 
     fun play() {
-        RadioPlayerManager.getInstance(appContext).pauseForExternalAudio()
+        RadioPlayerManager.getInstance(appContext).stopForExternalAudio()
         val player = ensurePlayer()
         player.volume = 1.0f
         player.play()
         startMusicService()
     }
 
-    /** Called by RadioPlayerManager to prevent overlapping audio sessions. */
-    fun pauseForRadioPlayback() {
-        val player = internalPlayer ?: return
-        if (player.isPlaying || player.playWhenReady) {
-            player.pause()
-            player.playWhenReady = false
-        }
-        persistCurrentPosition(force = true)
-        stopProgressTracker()
+    /** Radio or video is taking over: close the music player and its notification. */
+    fun stopForExternalAudio() {
+        if (_currentTrack.value != null) stop()
+    }
+
+    /** Last track the user played, used by the Resume button. */
+    fun lastPlayedUri(): String? = resumePrefs.getString("last_uri", null)
+
+    fun lastPlayedAt(): Long = resumePrefs.getLong("last_at", 0L)
+
+    private fun markLastPlayed() {
+        val audio = _currentTrack.value ?: return
+        resumePrefs.edit()
+            .putString("last_uri", audio.contentUri.toString())
+            .putLong("last_at", System.currentTimeMillis())
+            .apply()
     }
 
     fun pause() {
@@ -261,12 +269,13 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
     fun stop(stopService: Boolean = true) {
         // Save the last position before ExoPlayer.stop() resets its current position.
         persistCurrentPosition(force = true)
+        // Clear the track first so player callbacks cannot re-post the notification.
+        _currentTrack.value = null
         try {
             internalPlayer?.playWhenReady = false
             internalPlayer?.stop()
         } catch (_: Exception) {}
         _isPlaying.value = false
-        _currentTrack.value = null
         _currentPositionMs.value = 0L
         stopProgressTracker()
 
@@ -351,6 +360,8 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
     }
 
     private fun startMusicService() {
+        // The service only posts its foreground notification when there is a track.
+        if (_currentTrack.value == null) return
         try {
             val serviceIntent = Intent(appContext, MusicPlaybackService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -406,6 +417,7 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
                         _durationMs.value = dur
                     }
                     persistCurrentPosition()
+                    markLastPlayed()
                 }
                 delay(500)
             }

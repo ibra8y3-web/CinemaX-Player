@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.activity.result.IntentSenderRequest
+import com.example.media.MediaScanner
 import com.example.IncomingShareRequest
 import android.Manifest
 import android.content.pm.PackageManager
@@ -125,14 +127,15 @@ fun MainScreen(
     val resumePositions = remember(playHistory) {
         playHistory.associate { it.videoUri to it.lastPositionMs }
     }
+    // The most recently played video, finished or not. Temporary files (vault) that
+    // no longer exist are skipped.
     val lastResumableVideo = remember(playHistory) {
         playHistory
-            .filter { history ->
-                history.lastPositionMs > 3_000L &&
-                    (history.durationMs <= 0L || history.lastPositionMs < history.durationMs - 5_000L)
-            }
+            .filter { !it.videoUri.contains("/vault_playback/") }
+            .filter { !it.videoUri.startsWith("/") || java.io.File(it.videoUri).exists() }
             .maxByOrNull { it.lastPlayedTimestamp }
     }
+    val audioFiles by viewModel.audioFiles.collectAsState()
     val vaultItems by viewModel.vaultItems.collectAsState()
     val nightShield by viewModel.prefsManager.nightShield.collectAsState()
 
@@ -173,6 +176,21 @@ fun MainScreen(
     // Dialog state for encrypting video to vault
     var videoToEncrypt by remember { mutableStateOf<LocalVideo?>(null) }
     var encryptPin by remember { mutableStateOf("") }
+
+    // Android asks the user before the original of a vaulted video can be deleted.
+    var pendingVaultOriginal by remember { mutableStateOf<LocalVideo?>(null) }
+    val vaultDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val original = pendingVaultOriginal
+        pendingVaultOriginal = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && original != null) {
+            viewModel.finishVaultOriginalDeletion(original)
+            Toast.makeText(context, "تم نقل الفيديو إلى الخزنة وحذف الأصل", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "الفيديو الأصلي ما زال ظاهراً في الهاتف لأنك لم توافق على حذفه", Toast.LENGTH_LONG).show()
+        }
+    }
 
     // Android 13+ uses granular media permissions. Android 9 and older also need
     // WRITE_EXTERNAL_STORAGE for public-folder imports and media processing.
@@ -473,7 +491,9 @@ fun MainScreen(
         }
 
         // Draggable quick action: resume the most recently watched unfinished video.
-        lastResumableVideo?.let { history ->
+        val lastAudioUri = viewModel.musicPlayerManager.lastPlayedUri()
+        val lastAudio = audioFiles.firstOrNull { it.contentUri.toString() == lastAudioUri }
+        if (lastResumableVideo != null || lastAudio != null) {
             if (!isPlayerActive && !isInPipMode && !showVault && !showVideoTools) {
                 Box(
                     modifier = Modifier
@@ -494,40 +514,55 @@ fun MainScreen(
                         .clip(RoundedCornerShape(24.dp))
                         .background(BrandGradient)
                         .clickable {
-                            viewModel.radioManager.stop()
-                            viewModel.musicPlayerManager.pause()
-                            val playlist = videos.map { video ->
-                                PlaylistItem(
-                                    uri = video.uri,
-                                    title = video.title,
-                                    durationMs = video.durationMs,
-                                    isLiveStream = false
+                            // Read timestamps at click time: music does not recompose this screen.
+                            val music = viewModel.musicPlayerManager
+                            val history = lastResumableVideo
+                            if (lastAudio != null &&
+                                (history == null || music.lastPlayedAt() > history.lastPlayedTimestamp)
+                            ) {
+                                currentTab = NavTab.MUSIC
+                                if (music.currentTrack.value?.id == lastAudio.id) {
+                                    music.play()
+                                } else {
+                                    // playTrack restores the saved position.
+                                    music.setPlaylist(audioFiles, audioFiles.indexOf(lastAudio))
+                                }
+                            } else if (history != null) {
+                                val playlist = videos.map { video ->
+                                    PlaylistItem(
+                                        uri = video.uri,
+                                        title = video.title,
+                                        durationMs = video.durationMs,
+                                        isLiveStream = false
+                                    )
+                                }
+                                val matchingIndex = playlist.indexOfFirst { it.uri == history.videoUri }
+                                if (matchingIndex >= 0) {
+                                    viewModel.playerManager.setPlaylist(playlist, matchingIndex)
+                                } else {
+                                    viewModel.playerManager.setPlaylist(
+                                        listOf(
+                                            PlaylistItem(
+                                                uri = history.videoUri,
+                                                title = history.title,
+                                                durationMs = history.durationMs,
+                                                isLiveStream = false
+                                            )
+                                        ),
+                                        0
+                                    )
+                                }
+                                val finished = history.durationMs > 0L &&
+                                    history.lastPositionMs >= history.durationMs - 5_000L
+                                viewModel.playerManager.playMedia(
+                                    uriString = history.videoUri,
+                                    title = history.title,
+                                    startPositionMs = if (finished) 0L else history.lastPositionMs,
+                                    isLiveStream = false,
+                                    resumeIfAvailable = false
                                 )
+                                viewModel.setPlayerActive(true)
                             }
-                            val matchingIndex = playlist.indexOfFirst { it.uri == history.videoUri }
-                            if (matchingIndex >= 0) {
-                                viewModel.playerManager.setPlaylist(playlist, matchingIndex)
-                            } else {
-                                viewModel.playerManager.setPlaylist(
-                                    listOf(
-                                        PlaylistItem(
-                                            uri = history.videoUri,
-                                            title = history.title,
-                                            durationMs = history.durationMs,
-                                            isLiveStream = false
-                                        )
-                                    ),
-                                    0
-                                )
-                            }
-                            viewModel.playerManager.playMedia(
-                                uriString = history.videoUri,
-                                title = history.title,
-                                startPositionMs = history.lastPositionMs,
-                                isLiveStream = false,
-                                resumeIfAvailable = false
-                            )
-                            viewModel.setPlayerActive(true)
                         }
                         .padding(horizontal = 14.dp, vertical = 11.dp)
                         .testTag("draggable_resume_video_fab"),
@@ -589,20 +624,31 @@ fun MainScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            if (encryptPin.length >= 3) {
+                            if (encryptPin.length >= 6) {
                                 viewModel.encryptVideoToVault(
                                     video = video,
                                     pin = encryptPin,
-                                    onSuccess = {
+                                    onSuccess = { deleteResult ->
                                         videoToEncrypt = null
-                                        Toast.makeText(context, "تم تشفير الفيديو بالرمز الخاص به ونقله للخزنة بنجاح", Toast.LENGTH_SHORT).show()
+                                        when (deleteResult) {
+                                            is MediaScanner.MediaDeleteResult.DirectSuccess ->
+                                                Toast.makeText(context, "تم نقل الفيديو إلى الخزنة وحذف الأصل", Toast.LENGTH_SHORT).show()
+                                            is MediaScanner.MediaDeleteResult.RequiresConsent -> {
+                                                pendingVaultOriginal = video
+                                                vaultDeleteLauncher.launch(
+                                                    IntentSenderRequest.Builder(deleteResult.intentSender).build()
+                                                )
+                                            }
+                                            is MediaScanner.MediaDeleteResult.Failed ->
+                                                Toast.makeText(context, "تم التشفير، لكن الأصل لم يُحذف: ${deleteResult.reason}", Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     onError = { error ->
                                         Toast.makeText(context, "فشل التشفير: $error", Toast.LENGTH_LONG).show()
                                     }
                                 )
                             } else {
-                                Toast.makeText(context, "يرجى إدخال رمز تشفير من 3 أحرف/أرقام على الأقل", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "يرجى إدخال رمز تشفير من 6 أحرف/أرقام على الأقل", Toast.LENGTH_SHORT).show()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
