@@ -302,12 +302,25 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
+        // Android finishes the activity when the user dismisses the system PiP
+        // window with its X button. Stop all active media only for a real finish,
+        // not while rotating or recreating the activity.
+        if (isFinishing && !isChangingConfigurations) {
+            try {
+                viewModel.musicPlayerManager.stop()
+                viewModel.radioManager.stop()
+                viewModel.playerManager.stopForAppExit()
+                viewModel.setPlayerActive(false)
+                viewModel.setInPipMode(false)
+            } catch (_: Exception) {}
+        }
+
         try {
             unregisterReceiver(pipReceiver)
         } catch (_: Exception) {}
         try {
             unregisterReceiver(downloadCompleteReceiver)
         } catch (_: Exception) {}
+        super.onDestroy()
     }
 }
