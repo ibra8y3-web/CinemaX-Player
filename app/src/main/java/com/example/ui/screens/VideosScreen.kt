@@ -115,7 +115,8 @@ fun VideosScreen(
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier,
-    castManager: CastManager? = null
+    castManager: CastManager? = null,
+    resumePositions: Map<String, Long> = emptyMap()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -499,6 +500,7 @@ fun VideosScreen(
                     items(filteredVideos, key = { it.id }) { video ->
                         VideoGridCard(
                             video = video,
+                            resumePositionMs = resumePositions[video.uri] ?: 0L,
                             isFavorite = favorites.contains(video.uri),
                             onClick = {
                                 if (isSelectionMode) toggleVideoSelection(video.id) else onVideoClick(video)
@@ -522,6 +524,7 @@ fun VideosScreen(
                     items(filteredVideos, key = { it.id }) { video ->
                         VideoListCard(
                             video = video,
+                            resumePositionMs = resumePositions[video.uri] ?: 0L,
                             isFavorite = favorites.contains(video.uri),
                             onClick = {
                                 if (isSelectionMode) toggleVideoSelection(video.id) else onVideoClick(video)
@@ -752,8 +755,11 @@ fun VideoListCard(
     onDelete: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
-    onToggleSelection: () -> Unit = {}
+    onToggleSelection: () -> Unit = {},
+    resumePositionMs: Long = 0L
 ) {
+    val hasResumeProgress = resumePositionMs > 3_000L &&
+        (video.durationMs <= 0L || resumePositionMs < video.durationMs - 3_000L)
     var showMenu by remember { mutableStateOf(false) }
 
     Card(
@@ -838,6 +844,21 @@ fun VideoListCard(
                         )
                     }
                 }
+                if (hasResumeProgress) {
+                    LinearProgressIndicator(
+                        progress = {
+                            (resumePositionMs.toFloat() / video.durationMs.coerceAtLeast(1L).toFloat())
+                                .coerceIn(0f, 1f)
+                        },
+                        color = Color(0xFF9D7BFF),
+                        trackColor = Color(0x66363D80),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                            .height(3.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -868,6 +889,15 @@ fun VideoListCard(
                     maxLines = 1,
                     softWrap = false
                 )
+
+                if (hasResumeProgress) {
+                    Text(
+                        text = "استكمال من ${MediaScanner.formatDuration(resumePositionMs)}",
+                        color = Color(0xFFB79BFF),
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                }
 
                 if (video.folderName.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
@@ -967,8 +997,11 @@ fun VideoGridCard(
     onDelete: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
-    onToggleSelection: () -> Unit = {}
+    onToggleSelection: () -> Unit = {},
+    resumePositionMs: Long = 0L
 ) {
+    val hasResumeProgress = resumePositionMs > 3_000L &&
+        (video.durationMs <= 0L || resumePositionMs < video.durationMs - 3_000L)
     Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
@@ -993,6 +1026,32 @@ fun VideoGridCard(
                     uriString = video.uri,
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (hasResumeProgress) {
+                    LinearProgressIndicator(
+                        progress = {
+                            (resumePositionMs.toFloat() / video.durationMs.coerceAtLeast(1L).toFloat())
+                                .coerceIn(0f, 1f)
+                        },
+                        color = Color(0xFF9D7BFF),
+                        trackColor = Color(0x66363D80),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                            .height(3.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(5.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xCC141943))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text("استكمال", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
 
                 Box(
                     modifier = Modifier

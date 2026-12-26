@@ -42,6 +42,7 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
     }
 
     private val scope = CoroutineScope(Dispatchers.Main)
+    private val resumePrefs = appContext.getSharedPreferences("cinemax_audio_resume", Context.MODE_PRIVATE)
     private var progressJob: Job? = null
 
     // Separate ExoPlayer instance dedicated to music playback ONLY (never shared with video)
@@ -77,7 +78,12 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
         override fun onIsPlayingChanged(playing: Boolean) {
             _isPlaying.value = playing
             Log.d(TAG, "MusicPlayer isPlaying changed: $playing, volume=${getPlayer().volume}")
-            if (playing) startProgressTracker() else stopProgressTracker()
+            if (playing) {
+                startProgressTracker()
+            } else {
+                persistCurrentPosition(force = true)
+                stopProgressTracker()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -95,6 +101,7 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
                 _durationMs.value = if (dur == C.TIME_UNSET) 0L else dur
                 _playbackError.value = null
             } else if (playbackState == Player.STATE_ENDED) {
+                clearSavedPosition(_currentTrack.value)
                 handleTrackEnded()
             }
         }
@@ -132,6 +139,7 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
 
     fun attachPlayer(servicePlayer: ExoPlayer) {
         if (internalPlayer != servicePlayer) {
+            persistCurrentPosition(force = true)
             internalPlayer?.removeListener(playerListener)
             internalPlayer?.release()
             internalPlayer = servicePlayer
@@ -142,6 +150,7 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
     }
 
     fun detachPlayer() {
+        persistCurrentPosition(force = true)
         internalPlayer?.removeListener(playerListener)
         internalPlayer = null
     }
@@ -174,6 +183,7 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
     }
 
     fun playTrack(audio: LocalAudio) {
+        persistCurrentPosition(force = true)
         RadioPlayerManager.getInstance(appContext).pauseForExternalAudio()
         _currentTrack.value = audio
         _playbackError.value = null
@@ -193,8 +203,17 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
             .setMediaMetadata(mediaMetadata)
             .build()
 
-        Log.d(TAG, "Playing audio with content URI: ${audio.contentUri}, title=${audio.title}")
-        player.setMediaItem(mediaItem)
+        val savedPosition = resumePrefs.getLong(resumeKey(audio), 0L).coerceAtLeast(0L)
+        val canResume = savedPosition > 3_000L &&
+            (audio.durationMs <= 0L || savedPosition < audio.durationMs - 3_000L)
+        val startPosition = if (canResume) savedPosition else 0L
+        if (!canResume) clearSavedPosition(audio)
+
+        _currentPositionMs.value = startPosition
+        _durationMs.value = audio.durationMs.coerceAtLeast(0L)
+
+        Log.d(TAG, "Playing audio with content URI: ${audio.contentUri}, title=${audio.title}, resumeAt=$startPosition")
+        player.setMediaItem(mediaItem, startPosition)
         player.prepare()
         player.play()
 
@@ -229,14 +248,19 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
             player.pause()
             player.playWhenReady = false
         }
+        persistCurrentPosition(force = true)
         stopProgressTracker()
     }
 
     fun pause() {
-        ensurePlayer().pause()
+        val player = ensurePlayer()
+        player.pause()
+        persistCurrentPosition(force = true)
     }
 
-    fun stop() {
+    fun stop(stopService: Boolean = true) {
+        // Save the last position before ExoPlayer.stop() resets its current position.
+        persistCurrentPosition(force = true)
         try {
             internalPlayer?.playWhenReady = false
             internalPlayer?.stop()
@@ -245,12 +269,21 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
         _currentTrack.value = null
         _currentPositionMs.value = 0L
         stopProgressTracker()
+
+        if (stopService) {
+            try {
+                appContext.stopService(Intent(appContext, MusicPlaybackService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to stop music service: ${e.message}")
+            }
+        }
     }
 
     fun seekTo(positionMs: Long) {
         val player = ensurePlayer()
         player.seekTo(positionMs)
         _currentPositionMs.value = positionMs
+        persistCurrentPosition(force = true)
     }
 
     private fun handleTrackEnded() {
@@ -330,6 +363,37 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
         }
     }
 
+    fun getSavedPositionMs(audio: LocalAudio): Long =
+        resumePrefs.getLong(resumeKey(audio), 0L).coerceAtLeast(0L)
+
+    private fun resumeKey(audio: LocalAudio): String = "position:${audio.contentUri}"
+
+    private fun clearSavedPosition(audio: LocalAudio?) {
+        if (audio != null) {
+            resumePrefs.edit().remove(resumeKey(audio)).apply()
+        }
+    }
+
+    private fun persistCurrentPosition(force: Boolean = false) {
+        val audio = _currentTrack.value ?: return
+        val player = internalPlayer ?: return
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val actualDuration = player.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+            ?: audio.durationMs
+        val key = resumeKey(audio)
+
+        _currentPositionMs.value = position
+        if (position <= 3_000L || (actualDuration > 0L && position >= actualDuration - 3_000L)) {
+            resumePrefs.edit().remove(key).apply()
+            return
+        }
+
+        val previous = resumePrefs.getLong(key, 0L)
+        if (force || kotlin.math.abs(position - previous) >= 1_500L) {
+            resumePrefs.edit().putLong(key, position).apply()
+        }
+    }
+
     private fun startProgressTracker() {
         stopProgressTracker()
         progressJob = scope.launch {
@@ -341,6 +405,7 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
                     if (dur > 0 && dur != C.TIME_UNSET) {
                         _durationMs.value = dur
                     }
+                    persistCurrentPosition()
                 }
                 delay(500)
             }

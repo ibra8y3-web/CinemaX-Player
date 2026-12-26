@@ -70,6 +70,7 @@ class NovaPlayerManager(private val context: Context) {
     private val db = AppDatabase.getDatabase(context)
     private val scope = CoroutineScope(Dispatchers.Main)
     private var progressJob: Job? = null
+    private var playRequestSerial = 0L
     private var networkMonitorJob: Job? = null
 
     var exoPlayer: ExoPlayer? = null
@@ -312,7 +313,14 @@ class NovaPlayerManager(private val context: Context) {
 
                 override fun onIsPlayingChanged(playing: Boolean) {
                     _isPlaying.value = playing
-                    if (playing) startProgressTracker() else stopProgressTracker()
+                    if (playing) {
+                        startProgressTracker()
+                    } else {
+                        stopProgressTracker()
+                        if (!_isLive.value) {
+                            saveCurrentHistory(exoPlayer?.currentPosition ?: _currentPositionMs.value)
+                        }
+                    }
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -340,7 +348,8 @@ class NovaPlayerManager(private val context: Context) {
                                         title = item.title,
                                         startPositionMs = 0L,
                                         isLiveStream = item.isLiveStream,
-                                        backupUrls = item.backupUrls
+                                        backupUrls = item.backupUrls,
+                                        resumeIfAvailable = false
                                     )
                                 } else {
                                     seekTo(0)
@@ -831,11 +840,43 @@ class NovaPlayerManager(private val context: Context) {
         title: String,
         startPositionMs: Long = 0L,
         isLiveStream: Boolean = false,
-        backupUrls: List<String> = emptyList()
+        backupUrls: List<String> = emptyList(),
+        resumeIfAvailable: Boolean = true
     ) {
+        val requestId = ++playRequestSerial
         fallbackUrls = backupUrls.filter { it.isNotBlank() && it != uriString }.toMutableList()
         currentFallbackIndex = 0
-        playInternal(uriString, title, startPositionMs, isLiveStream)
+
+        // Capture the previous item before changing the manager's active URI.
+        if (_videoUri.value.isNotBlank() && !_isLive.value) {
+            saveCurrentHistory(exoPlayer?.currentPosition ?: _currentPositionMs.value)
+        }
+
+        if (startPositionMs > 0L || isLiveStream || !resumeIfAvailable) {
+            playInternal(uriString, title, startPositionMs, isLiveStream)
+            return
+        }
+
+        // Pause the previous item while its saved position is read from Room.
+        exoPlayer?.pause()
+        scope.launch {
+            val history = try {
+                withContext(Dispatchers.IO) {
+                    db.videoDao().getHistoryForUri(uriString)
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+            if (requestId != playRequestSerial) return@launch
+
+            val savedPosition = history?.lastPositionMs?.takeIf { position ->
+                position > 3_000L &&
+                    (history.durationMs <= 0L || position < history.durationMs - 5_000L)
+            } ?: 0L
+
+            playInternal(uriString, title, savedPosition, isLiveStream)
+        }
     }
 
     private fun playInternal(
@@ -850,6 +891,7 @@ class NovaPlayerManager(private val context: Context) {
         _videoUri.value = uriString
         _videoTitle.value = title
         _isLive.value = isLiveStream
+        _currentPositionMs.value = startPositionMs.coerceAtLeast(0L)
         _repeatPointA.value = null
         _repeatPointB.value = null
 
@@ -894,11 +936,8 @@ class NovaPlayerManager(private val context: Context) {
             exoPlayer?.apply {
                 stop()
                 clearMediaItems()
-                setMediaItem(mediaItem)
+                setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
                 prepare()
-                if (startPositionMs > 0) {
-                    seekTo(startPositionMs)
-                }
                 play()
             }
             stopNetworkMonitor()
@@ -1233,7 +1272,8 @@ class NovaPlayerManager(private val context: Context) {
                 title = next.title,
                 startPositionMs = 0L,
                 isLiveStream = next.isLiveStream,
-                backupUrls = next.backupUrls
+                backupUrls = next.backupUrls,
+                resumeIfAvailable = false
             )
         } else {
             playNext()
@@ -1252,7 +1292,8 @@ class NovaPlayerManager(private val context: Context) {
                 title = item.title,
                 startPositionMs = 0L,
                 isLiveStream = item.isLiveStream,
-                backupUrls = item.backupUrls
+                backupUrls = item.backupUrls,
+                resumeIfAvailable = false
             )
         }
     }
@@ -1269,7 +1310,8 @@ class NovaPlayerManager(private val context: Context) {
                 title = item.title,
                 startPositionMs = 0L,
                 isLiveStream = item.isLiveStream,
-                backupUrls = item.backupUrls
+                backupUrls = item.backupUrls,
+                resumeIfAvailable = false
             )
         }
     }
@@ -1311,7 +1353,8 @@ class NovaPlayerManager(private val context: Context) {
                 title = nextVideo.title,
                 startPositionMs = 0L,
                 isLiveStream = nextVideo.isLiveStream,
-                backupUrls = nextVideo.backupUrls
+                backupUrls = nextVideo.backupUrls,
+                resumeIfAvailable = false
             )
         }
     }
@@ -1348,19 +1391,41 @@ class NovaPlayerManager(private val context: Context) {
     }
 
     private fun saveCurrentHistory(pos: Long) {
+        if (_isLive.value || _videoUri.value.isBlank() || pos <= 1_000L) return
+
+        // Snapshot on the caller thread so a later player switch cannot associate
+        // the old position with the newly selected video's URI or title.
+        val uri = _videoUri.value
+        val title = _videoTitle.value
+        val duration = _durationMs.value
+        val safePosition = pos.coerceAtLeast(0L)
+
         scope.launch(Dispatchers.IO) {
             try {
                 db.videoDao().insertOrUpdateHistory(
                     PlayHistoryEntity(
-                        videoUri = _videoUri.value,
-                        title = _videoTitle.value,
-                        lastPositionMs = pos,
-                        durationMs = _durationMs.value,
+                        videoUri = uri,
+                        title = title,
+                        lastPositionMs = safePosition,
+                        durationMs = duration,
                         lastPlayedTimestamp = System.currentTimeMillis()
                     )
                 )
             } catch (_: Exception) {}
         }
+    }
+
+    fun stopForAppExit() {
+        if (!_isLive.value) {
+            saveCurrentHistory(exoPlayer?.currentPosition ?: _currentPositionMs.value)
+        }
+        cancelAutoPlay()
+        stopProgressTracker()
+        try {
+            exoPlayer?.playWhenReady = false
+            exoPlayer?.stop()
+        } catch (_: Exception) {}
+        _isPlaying.value = false
     }
 
     suspend fun saveScreenshot(bitmap: Bitmap): String? = withContext(Dispatchers.IO) {
@@ -1397,6 +1462,9 @@ class NovaPlayerManager(private val context: Context) {
     }
 
     fun release() {
+        if (!_isLive.value) {
+            saveCurrentHistory(exoPlayer?.currentPosition ?: _currentPositionMs.value)
+        }
         cancelAutoPlay()
         stopProgressTracker()
         stopNetworkMonitor()
