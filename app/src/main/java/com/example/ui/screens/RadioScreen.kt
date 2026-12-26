@@ -811,18 +811,22 @@ fun RadioScreen(
                                         val more = source.fetchPage(pageLimit, nextOffset)
                                         if (requestVersion == browseRequestVersion && source.key == browseSource.key) {
                                             if (more.isNotEmpty()) {
-                                                val updatedStations = if (nextOffset == 0) {
-                                                    more.distinctBy { it.streamUrl }
-                                                } else {
-                                                    (onlineStations + more).distinctBy { it.streamUrl }
-                                                }
-                                                onlineStationsBySource = onlineStationsBySource +
-                                                        (source.key to updatedStations)
+                                                val updatedStations = (onlineStations + more)
+                                                    .distinctBy { it.streamUrl }
+                                                val newlyAddedCount = updatedStations.size - onlineStations.size
+                                                // Move by the requested API page, not by the deduplicated UI count.
+                                                // A page containing only duplicates must not inflate the station counter.
                                                 offsetsBySource = offsetsBySource +
                                                         (source.key to (nextOffset + pageLimit))
-                                                onlineLoadError = null
+                                                if (newlyAddedCount > 0) {
+                                                    onlineStationsBySource = onlineStationsBySource +
+                                                            (source.key to updatedStations)
+                                                    onlineLoadError = null
+                                                } else {
+                                                    onlineLoadError = "هذه الدفعة لم تحتوِ على محطات جديدة؛ العدد المعروض لم يتغير."
+                                                }
                                             } else {
-                                                onlineLoadError = "لم يصل المزيد من المحطات من الخادم؛ القائمة الحالية لم تتغير."
+                                                onlineLoadError = "لم تصل محطات إضافية من الخادم؛ القائمة الحالية لم تتغير."
                                             }
                                         }
                                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
