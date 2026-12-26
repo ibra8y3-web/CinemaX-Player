@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.IntentSender
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -118,6 +119,7 @@ fun MusicPlayerScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedAudioFolderPath by remember { mutableStateOf<String?>(null) }
     val currentPlayingAudio by musicManager.currentTrack.collectAsState()
     val isPlaying by musicManager.isPlaying.collectAsState()
     val currentPositionMs by musicManager.currentPositionMs.collectAsState()
@@ -193,6 +195,11 @@ fun MusicPlayerScreen(
             isSelectionMode = false
             selectedAudioIds = emptySet()
         }
+        if (selectedTab != 2) selectedAudioFolderPath = null
+    }
+
+    BackHandler(enabled = selectedTab == 2 && selectedAudioFolderPath != null) {
+        selectedAudioFolderPath = null
     }
 
     // Filter audio tracks based on search
@@ -511,13 +518,96 @@ fun MusicPlayerScreen(
                         musicManager.setPlaylist(filteredAudio, index)
                     }
                 )
-                2 -> GroupedFoldersContent(
-                    audioList = filteredAudio,
-                    onPlayAudio = { audio ->
-                        val index = filteredAudio.indexOf(audio).coerceAtLeast(0)
-                        musicManager.setPlaylist(filteredAudio, index)
+                2 -> {
+                    val folderPath = selectedAudioFolderPath
+                    if (folderPath == null) {
+                        GroupedFoldersContent(
+                            audioList = filteredAudio,
+                            onOpenFolder = { selectedAudioFolderPath = it }
+                        )
+                    } else {
+                        val folderAudioList = filteredAudio.filter { it.folderPathKey() == folderPath }
+                        val folderName = audioFiles.firstOrNull { it.folderPathKey() == folderPath }
+                            ?.folderName
+                            ?.takeIf { it.isNotBlank() }
+                            ?: folderPath.substringAfterLast('/')
+
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { selectedAudioFolderPath = null },
+                                    modifier = Modifier.testTag("audio_folder_back_btn")
+                                ) {
+                                    Text(
+                                        "رجوع للمجلدات",
+                                        color = Color(0xFF9D7BFF),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = folderName,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${folderAudioList.size} ملف صوتي",
+                                        color = Color(0xFFA9B4D6),
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+
+                            if (folderAudioList.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (searchQuery.isBlank()) {
+                                            "لا توجد ملفات صوتية في هذا المجلد"
+                                        } else {
+                                            "لا توجد نتائج مطابقة في هذا المجلد"
+                                        },
+                                        color = Color(0xFFA9B4D6),
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                ) {
+                                    AudioListContent(
+                                        audioList = folderAudioList,
+                                        currentPlaying = currentPlayingAudio,
+                                        resumePositions = audioResumePositions,
+                                        onPlayAudio = { audio ->
+                                            val index = folderAudioList.indexOf(audio)
+                                            if (index >= 0) musicManager.setPlaylist(folderAudioList, index)
+                                        },
+                                        onCutAudio = { audioToCut = it },
+                                        onShareAudio = { shareAudioFile(context, it) },
+                                        onDeleteAudio = { audioToDelete = it },
+                                        isSelectionMode = false,
+                                        selectedAudioIds = emptySet(),
+                                        onToggleSelection = {}
+                                    )
+                                }
+                            }
+                        }
                     }
-                )
+                }
             }
         }
 
@@ -891,25 +981,39 @@ private fun GroupedArtistsContent(
     }
 }
 
+private fun LocalAudio.folderPathKey(): String =
+    filePath.substringBeforeLast("/", folderName).ifBlank {
+        folderName.ifBlank { "Internal" }
+    }
+
 @Composable
 private fun GroupedFoldersContent(
     audioList: List<LocalAudio>,
-    onPlayAudio: (LocalAudio) -> Unit
+    onOpenFolder: (String) -> Unit
 ) {
-    val grouped = remember(audioList) { audioList.groupBy { it.folderName } }
+    val grouped = remember(audioList) {
+        audioList.groupBy { it.folderPathKey() }.toSortedMap()
+    }
+    val folders = remember(grouped) { grouped.entries.toList() }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(grouped.keys.toList()) { folderName ->
-            val list = grouped[folderName] ?: emptyList()
+        items(folders, key = { it.key }) { folder ->
+            val list = folder.value
+            val folderName = list.firstOrNull()?.folderName
+                ?.takeIf { it.isNotBlank() }
+                ?: folder.key.substringAfterLast('/')
+
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1F4A)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { list.firstOrNull()?.let(onPlayAudio) }
+                    .clickable { onOpenFolder(folder.key) }
+                    .testTag("audio_folder_card_${folder.key.hashCode()}")
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
