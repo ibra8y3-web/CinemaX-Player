@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
     private var incomingShareRequest by mutableStateOf<IncomingShareRequest?>(null)
+    private var hasEnteredPipMode = false
+    private var playbackStoppedForExit = false
 
     companion object {
         const val ACTION_PIP_PLAY_PAUSE = "com.example.cinemax.ACTION_PIP_PLAY_PAUSE"
@@ -298,21 +300,42 @@ class MainActivity : ComponentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) hasEnteredPipMode = true
         viewModel.setInPipMode(isInPictureInPictureMode)
+        // When Android dismisses the PiP window with its system X, the Activity
+        // is finishing. Stop media here as well as in onDestroy to avoid audio
+        // surviving the PiP dismissal transition.
+        if (!isInPictureInPictureMode && hasEnteredPipMode && isFinishing &&
+            !isChangingConfigurations
+        ) {
+            stopAllPlaybackForExit()
+        }
+    }
+
+    private fun stopAllPlaybackForExit() {
+        if (playbackStoppedForExit) return
+        playbackStoppedForExit = true
+        try {
+            viewModel.musicPlayerManager.stop()
+            viewModel.radioManager.stop()
+            viewModel.playerManager.stopForAppExit()
+            viewModel.setPlayerActive(false)
+            viewModel.setInPipMode(false)
+        } catch (_: Exception) {}
+    }
+
+    override fun onStop() {
+        // PiP's system close action may move through onStop before onDestroy.
+        if (hasEnteredPipMode && isFinishing && !isChangingConfigurations) {
+            stopAllPlaybackForExit()
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {
-        // Android finishes the activity when the user dismisses the system PiP
-        // window with its X button. Stop all active media only for a real finish,
-        // not while rotating or recreating the activity.
+        // Never stop media during a configuration recreation.
         if (isFinishing && !isChangingConfigurations) {
-            try {
-                viewModel.musicPlayerManager.stop()
-                viewModel.radioManager.stop()
-                viewModel.playerManager.stopForAppExit()
-                viewModel.setPlayerActive(false)
-                viewModel.setInPipMode(false)
-            } catch (_: Exception) {}
+            stopAllPlaybackForExit()
         }
 
         try {
