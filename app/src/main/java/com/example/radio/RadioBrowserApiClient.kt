@@ -6,8 +6,6 @@ import com.example.data.model.RadioStation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -32,10 +30,6 @@ object RadioBrowserApiClient {
 
     private fun getBaseUrl(): String {
         return SERVERS[currentServerIndex % SERVERS.size]
-    }
-
-    private fun rotateServer() {
-        currentServerIndex = (currentServerIndex + 1) % SERVERS.size
     }
 
     suspend fun searchStations(query: String, limit: Int = 150, offset: Int = 0): List<RadioStation> = withContext(Dispatchers.IO) {
