@@ -110,6 +110,10 @@ fun MainScreen(
     val videos by viewModel.videos.collectAsState()
     val folders by viewModel.folders.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
+    val playHistory by viewModel.playHistory.collectAsState()
+    val resumePositions = remember(playHistory) {
+        playHistory.associate { it.videoUri to it.lastPositionMs }
+    }
     val vaultItems by viewModel.vaultItems.collectAsState()
     val nightShield by viewModel.prefsManager.nightShield.collectAsState()
 
@@ -280,7 +284,8 @@ fun MainScreen(
                         onOpenVideoTools = { showVideoTools = true },
                         hasPermission = hasPermission,
                         onRequestPermission = { permissionLauncher.launch(requiredPermissions) },
-                        castManager = viewModel.castManager
+                        castManager = viewModel.castManager,
+                        resumePositions = resumePositions
                     )
 
                     NavTab.FOLDERS -> FoldersScreen(
