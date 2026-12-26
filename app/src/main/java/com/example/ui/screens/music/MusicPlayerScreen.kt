@@ -526,14 +526,8 @@ fun MusicPlayerScreen(
             )
         }
 
-        // Dynamic Interactive Visualizer & Audio Player Controls
+        // Audio Player Controls
         currentPlayingAudio?.let { audio ->
-            DynamicMusicVisualizer(
-                audio = audio,
-                isPlaying = isPlaying,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
-            )
-
             AudioPlayerControlBar(
                 audio = audio,
                 isPlaying = isPlaying,
