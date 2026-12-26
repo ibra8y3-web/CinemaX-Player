@@ -12,8 +12,7 @@ import java.net.URLEncoder
 
 /**
  * عميل الوصول إلى مكتبة الراديو المفتوحة العالمية (Radio Browser API)
- * يتيح البحث وتصفح أكثر من 45,000 محطة إذاعية حقيقية تبث في جميع دول العالم
- * (فرنسا، بريطانيا، أمريكا، مصر، تركيا، ألمانيا، إسبانيا، المغرب، السعودية، إلخ).
+ * يتيح البحث والتصفح المباشر لمحطات Radio-Browser. لا يفترض هذا العميل إجمالي عدد ثابت للمحطات.
  */
 object RadioBrowserApiClient {
 
@@ -96,6 +95,10 @@ object RadioBrowserApiClient {
 
                 val responseBody = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val jsonArray = JSONArray(responseBody)
+                if (jsonArray.length() == 0) {
+                    lastError = IllegalStateException("Mirror returned an empty page")
+                    continue
+                }
                 val results = mutableListOf<RadioStation>()
 
                 for (i in 0 until jsonArray.length()) {
@@ -111,7 +114,8 @@ object RadioBrowserApiClient {
                     val tags = obj.optString("tags", "").trim()
                     val favicon = obj.optString("favicon", "").takeIf { it.isNotBlank() }
                     val bitrate = obj.optInt("bitrate", 64).let { if (it <= 0) 64 else it }
-                    val uuid = obj.optString("stationuuid", "rb_${System.currentTimeMillis()}_$i")
+                    val uuid = obj.optString("stationuuid").takeIf { it.isNotBlank() }
+                        ?: java.util.UUID.nameUUIDFromBytes(streamUrl.toByteArray(Charsets.UTF_8)).toString()
 
                     val category = when {
                         country.contains("France", ignoreCase = true) || tags.contains("french", ignoreCase = true) ->
@@ -156,7 +160,12 @@ object RadioBrowserApiClient {
                     )
                 }
 
-                // Remember the mirror that answered successfully, including valid empty searches.
+                // Prefer a mirror that returned usable station records. An empty or unusable
+                // response is retried on the remaining mirrors before reporting no results.
+                if (results.isEmpty()) {
+                    lastError = IllegalStateException("Mirror returned no usable station records")
+                    continue
+                }
                 currentServerIndex = serverIndex
                 return results
             } catch (error: Exception) {
