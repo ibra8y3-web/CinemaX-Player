@@ -79,7 +79,7 @@ class AdhanAlarmService : Service() {
         currentCityName = cityName
         currentMuazzinName = if (takbirOnly) "التكبير المختصر • ${voice.muazzinName}" else voice.muazzinName
 
-        val notification = buildNotification(prayerName, cityName, voice.muazzinName)
+        val notification = buildNotification(prayerName, cityName, currentMuazzinName)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -117,7 +117,7 @@ class AdhanAlarmService : Service() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(PrayerTimesManager.EXTRA_PRAYER_NAME, prayerName)
             putExtra(PrayerTimesManager.EXTRA_CITY_NAME, cityName)
-            putExtra("EXTRA_MUAZZIN_NAME", voice.muazzinName)
+            putExtra("EXTRA_MUAZZIN_NAME", currentMuazzinName)
         }
         try {
             startActivity(overlayIntent)
