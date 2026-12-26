@@ -318,33 +318,28 @@ gradle :app:assembleDebug
 app/build/outputs/apk/debug/
 ~~~
 
-### بناء النسخة التجريبية من GitHub
+### بناء نسخ GitHub
 
-يبدأ GitHub Actions تلقائيًا عند الدفع إلى <code>main</code> أو <code>master</code>، ويمكن تشغيله يدويًا من صفحة Actions. ينفذ اختبارات الوحدة واختبارات Robolectric أولًا، ثم يبني Debug APK منفصلًا لكل معمارية ويرفع أربعة ملفات Artifact:
-
-`CinemaX-Player-Debug-APK-arm64-v8a`  
-`CinemaX-Player-Debug-APK-armeabi-v7a`  
-`CinemaX-Player-Debug-APK-x86_64`  
-`CinemaX-Player-Debug-APK-x86`
-
-ويرفع تقارير الاختبارات باسم:
+يبدأ GitHub Actions تلقائيًا عند الدفع إلى <code>main</code> أو <code>master</code>، ويمكن تشغيله يدويًا من صفحة Actions. ينفذ اختبارات الوحدة وRobolectric أولًا، ثم يبني Debug APK منفصلًا لكل معمارية ويرفعها كملفات اختبارية، مع تقرير الاختبارات باسم:
 
 <code>CinemaX-Player-Unit-Test-Reports</code>
 
+وعند الدفع إلى <code>main</code>، يحاول سير العمل أيضًا بناء نسخة Release موقّعة بالمفتاح الأصلي للمشروع. لا ينشئ مفتاح Release جديدًا. إذا لم يكن ملف المفتاح الأصلي وبياناته متاحة بأمان في إعدادات GitHub، يظل بناء Debug والاختبارات متاحين، لكن لا ينشر Debug على أنه إصدار Release موقّع.
+
 [فتح عمليات البناء والتنزيل](https://github.com/ibra8y3-web/CinemaX-Player/actions)
 
-### توقيع نسخة Release
+### توقيع نسخة Release بالمفتاح الأصلي
 
-يقرأ إعداد Release متغيرات البيئة التالية:
+إعداد Gradle الحالي يستخدم ملف <code>my-upload-key.jks</code> والاسم الثابت <code>upload</code>. لبناء Release على GitHub Actions، مرّر **نفس ملف المفتاح الحالي** بأمان من خلال إعدادات Secrets في المستودع:
 
-| المتغير | المعنى |
+| Secret | المعنى |
 |---|---|
-| <code>KEYSTORE_PATH</code> | مسار ملف keystore |
-| <code>STORE_PASSWORD</code> | كلمة مرور keystore |
-| <code>KEY_PASSWORD</code> | كلمة مرور المفتاح |
-| <code>keyAlias</code> | الاسم الثابت <code>upload</code> في إعداد Gradle الحالي |
+| <code>KEYSTORE_BASE64</code> | محتوى ملف <code>my-upload-key.jks</code> الحالي بعد تحويله إلى Base64، حتى يتمكن GitHub runner من استعادته دون رفع ملف المفتاح إلى Git |
+| <code>STORE_PASSWORD</code> | كلمة مرور ملف keystore الحالي |
+| <code>KEY_PASSWORD</code> | كلمة مرور المفتاح الحالي |
+| <code>KEYSTORE_PATH</code> | اختياري: مسار ملف keystore إذا كان الملف متاحًا بالفعل على runner |
 
-لا تضع كلمات المرور أو ملفات التوقيع في المستودع.
+يتحقق سير العمل من فتح الملف ووجود alias باسم <code>upload</code> قبل تنفيذ <code>:app:assembleRelease</code>. كما يستبعد <code>my-upload-key.jks</code> من Git. لا ترفع ملف التوقيع أو كلمات المرور إلى المستودع، ولا تنشئ مفتاحًا بديلًا؛ استخدم ملف المفتاح الأصلي نفسه.
 
 ---
 
