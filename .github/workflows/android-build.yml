@@ -102,13 +102,13 @@ jobs:
           path: app/build/reports/tests/testDebugUnitTest/
           retention-days: 14
 
-  build-release:
+  build_release:
     name: Build Release APK with the existing upload keystore
     runs-on: ubuntu-latest
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     outputs:
-      release_ready: ${{ steps.prepare-signing.outputs.release_ready }}
+      release_ready: ${{ steps.prepare_signing.outputs.release_ready }}
     env:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
       KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
@@ -140,7 +140,7 @@ jobs:
           gradle-version: '9.9.2'
 
       - name: Prepare the existing upload keystore
-        id: prepare-signing
+        id: prepare_signing
         shell: bash
         run: |
           set -euo pipefail
@@ -178,7 +178,7 @@ jobs:
           echo "Existing upload keystore verified. Building with the project's release signing configuration."
 
       - name: Build signed Release APK
-        if: steps.prepare-signing.outputs.release_ready == 'true'
+        if: steps.prepare_signing.outputs.release_ready == 'true'
         run: |
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
@@ -188,7 +188,7 @@ jobs:
           fi
 
       - name: Upload ARM64 Release APK
-        if: steps.prepare-signing.outputs.release_ready == 'true'
+        if: steps.prepare_signing.outputs.release_ready == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: CinemaX-Player-Release-APK-arm64-v8a
@@ -197,7 +197,7 @@ jobs:
           retention-days: 30
 
       - name: Upload ARMv7 Release APK
-        if: steps.prepare-signing.outputs.release_ready == 'true'
+        if: steps.prepare_signing.outputs.release_ready == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: CinemaX-Player-Release-APK-armeabi-v7a
@@ -206,7 +206,7 @@ jobs:
           retention-days: 30
 
       - name: Upload x86_64 Release APK
-        if: steps.prepare-signing.outputs.release_ready == 'true'
+        if: steps.prepare_signing.outputs.release_ready == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: CinemaX-Player-Release-APK-x86_64
@@ -215,7 +215,7 @@ jobs:
           retention-days: 30
 
       - name: Upload x86 Release APK
-        if: steps.prepare-signing.outputs.release_ready == 'true'
+        if: steps.prepare_signing.outputs.release_ready == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: CinemaX-Player-Release-APK-x86
@@ -226,8 +226,8 @@ jobs:
   publish-release:
     name: Publish signed Release APKs to GitHub Releases
     runs-on: ubuntu-latest
-    needs: build-release
-    if: needs.build-release.outputs.release_ready == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build_release
+    if: needs.build_release.outputs.release_ready == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       contents: write
 
@@ -252,7 +252,7 @@ jobs:
           mapfile -t apk_files < <(find release-assets -maxdepth 1 -type f -name '*.apk' -print | sort)
           if [[ "${#apk_files[@]}" -ne 4 ]]; then
             echo "::error::Expected exactly 4 signed ABI Release APK files, found ${#apk_files[@]}."
-            printf '%s\\n' "${apk_files[@]}"
+            printf '%s\n' "${apk_files[@]}"
             exit 1
           fi
 
