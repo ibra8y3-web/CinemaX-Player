@@ -12,9 +12,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -32,14 +30,10 @@ class AdhanAlarmService : Service() {
     private var currentPrayerName: String = "الصلاة"
     private var currentCityName: String = ""
     private var currentMuazzinName: String = ""
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var takbirStopRunnable: Runnable? = null
-
     companion object {
         const val CHANNEL_ID = "PRAYER_ADHAN_CHANNEL"
         const val NOTIFICATION_ID = 9001
         const val ACTION_STOP_ADHAN = "com.example.cinemax.ACTION_STOP_ADHAN"
-        private const val TAKBIR_ONLY_DURATION_MS = 9_000L
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -74,10 +68,15 @@ class AdhanAlarmService : Service() {
         }
         val voice = AdhanVoicesCatalog.getVoiceById(resolvedId)
         val takbirOnly = prefs.getBoolean("adhan_takbir_only", false)
+        val takbirCount = prefs.getInt("adhan_takbir_count", 2).coerceIn(2, 3)
 
         currentPrayerName = prayerName
         currentCityName = cityName
-        currentMuazzinName = if (takbirOnly) "مطلع الأذان • ${voice.muazzinName}" else voice.muazzinName
+        currentMuazzinName = if (takbirOnly) {
+            "تكبير مستقل • ${if (takbirCount == 2) "مرتان" else "ثلاث مرات"}"
+        } else {
+            voice.muazzinName
+        }
 
         val notification = buildNotification(prayerName, cityName, currentMuazzinName)
         try {
@@ -97,7 +96,7 @@ class AdhanAlarmService : Service() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CinemaX:AdhanWakeLock").apply {
-                val holdDuration = if (takbirOnly) TAKBIR_ONLY_DURATION_MS + 6_000L else voice.durationSec * 1000L + 30_000L
+                val holdDuration = if (takbirOnly) takbirCount * 4_000L + 6_000L else voice.durationSec * 1000L + 30_000L
                 acquire(holdDuration)
             }
         } catch (e: Exception) {
@@ -111,7 +110,7 @@ class AdhanAlarmService : Service() {
             triggerGentleVibration()
         }
 
-        playAdhan(voice.rawResId, volumePercent, takbirOnly)
+        playAdhan(voice.rawResId, volumePercent, takbirOnly, takbirCount)
 
         val overlayIntent = Intent(this, AdhanOverlayActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -147,15 +146,18 @@ class AdhanAlarmService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun playAdhan(rawResId: Int, volumePercent: Int, takbirOnly: Boolean) {
+    private fun playAdhan(rawResId: Int, volumePercent: Int, takbirOnly: Boolean, takbirCount: Int) {
         try {
-            takbirStopRunnable?.let(mainHandler::removeCallbacks)
-            takbirStopRunnable = null
             mediaPlayer?.stop()
             mediaPlayer?.release()
             mediaPlayer = null
 
-            val resId = if (rawResId != 0) rawResId else R.raw.adhan_makkah
+            // Takbir mode uses its own short recording; full-Adhan mode uses the selected Muezzin.
+            val resId = if (takbirOnly) {
+                R.raw.takbir_single
+            } else {
+                rawResId.takeIf { it != 0 } ?: R.raw.adhan_makkah
+            }
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             val ratio = (volumePercent / 100f).coerceIn(0.2f, 1.0f)
 
@@ -200,8 +202,24 @@ class AdhanAlarmService : Service() {
             mediaPlayer = player
             player?.apply {
                 setVolume(ratio, ratio)
-                setOnCompletionListener {
-                    stopSelf()
+                var completedTakbirPlays = 0
+                setOnCompletionListener { completedPlayer ->
+                    if (takbirOnly) {
+                        completedTakbirPlays += 1
+                        if (completedTakbirPlays < takbirCount) {
+                            try {
+                                completedPlayer.seekTo(0)
+                                completedPlayer.start()
+                            } catch (error: Exception) {
+                                Log.e("AdhanAlarmService", "Could not repeat Takbir audio", error)
+                                stopSelf()
+                            }
+                        } else {
+                            stopSelf()
+                        }
+                    } else {
+                        stopSelf()
+                    }
                 }
                 setOnErrorListener { _, what, extra ->
                     Log.e("AdhanAlarmService", "MediaPlayer error: what=$what extra=$extra")
@@ -210,19 +228,6 @@ class AdhanAlarmService : Service() {
                 }
                 start()
 
-                if (takbirOnly) {
-                    val activePlayer = player
-                    val stopTask = Runnable {
-                        if (mediaPlayer === activePlayer) {
-                            try {
-                                if (activePlayer.isPlaying) activePlayer.stop()
-                            } catch (_: Exception) {}
-                            stopSelf()
-                        }
-                    }
-                    takbirStopRunnable = stopTask
-                    mainHandler.postDelayed(stopTask, TAKBIR_ONLY_DURATION_MS)
-                }
             }
         } catch (e: Exception) {
             Log.e("AdhanAlarmService", "Error playing Adhan audio", e)
@@ -313,8 +318,6 @@ class AdhanAlarmService : Service() {
     }
 
     override fun onDestroy() {
-        takbirStopRunnable?.let(mainHandler::removeCallbacks)
-        takbirStopRunnable = null
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()
