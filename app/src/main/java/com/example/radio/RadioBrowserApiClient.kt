@@ -6,9 +6,6 @@ import com.example.data.model.RadioStation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -29,14 +26,10 @@ object RadioBrowserApiClient {
         "https://at1.api.radio-browser.info"
     )
 
-    private var currentServerIndex = 0
+    @Volatile private var currentServerIndex = 0
 
     private fun getBaseUrl(): String {
         return SERVERS[currentServerIndex % SERVERS.size]
-    }
-
-    private fun rotateServer() {
-        currentServerIndex = (currentServerIndex + 1) % SERVERS.size
     }
 
     suspend fun searchStations(query: String, limit: Int = 150, offset: Int = 0): List<RadioStation> = withContext(Dispatchers.IO) {
@@ -69,28 +62,42 @@ object RadioBrowserApiClient {
     }
 
     private fun fetchAndParse(endpoint: String, contextTag: String): List<RadioStation> {
-        val results = mutableListOf<RadioStation>()
-        var conn: HttpURLConnection? = null
-        try {
-            val url = URL(endpoint)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 6000
-                readTimeout = 7000
-                setRequestProperty("User-Agent", "CinemaX/2.0")
-                setRequestProperty("Accept", "application/json")
-            }
+        val requestPath = try {
+            URL(endpoint).file
+        } catch (error: Exception) {
+            Log.w(TAG, "Invalid RadioBrowser endpoint ($contextTag): ${error.message}")
+            return emptyList()
+        }
 
-            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                val reader = BufferedReader(InputStreamReader(conn.inputStream))
-                val sb = StringBuilder()
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    sb.append(line)
+        val firstServerIndex = currentServerIndex
+        var lastError: Exception? = null
+
+        // Retry the same request on each public mirror before returning an empty result.
+        for (attempt in SERVERS.indices) {
+            val serverIndex = (firstServerIndex + attempt) % SERVERS.size
+            var conn: HttpURLConnection? = null
+
+            try {
+                val url = URL(SERVERS[serverIndex] + requestPath)
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "CinemaX/2.0")
+                    setRequestProperty("Accept", "application/json")
                 }
-                reader.close()
 
-                val jsonArray = JSONArray(sb.toString())
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                    lastError = IllegalStateException(
+                        "Mirror returned HTTP ${conn.responseCode}"
+                    )
+                    continue
+                }
+
+                val responseBody = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val jsonArray = JSONArray(responseBody)
+                val results = mutableListOf<RadioStation>()
+
                 for (i in 0 until jsonArray.length()) {
                     val obj = jsonArray.optJSONObject(i) ?: continue
                     val streamUrl = obj.optString("url_resolved").takeIf { it.isNotBlank() }
@@ -148,15 +155,22 @@ object RadioBrowserApiClient {
                         )
                     )
                 }
-            } else {
-                rotateServer()
+
+                // Remember the mirror that answered successfully, including valid empty searches.
+                currentServerIndex = serverIndex
+                return results
+            } catch (error: Exception) {
+                lastError = error
+                Log.w(
+                    TAG,
+                    "RadioBrowser mirror ${SERVERS[serverIndex]} failed ($contextTag): ${error.message}"
+                )
+            } finally {
+                conn?.disconnect()
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "RadioBrowser fetch error ($contextTag): ${e.message}")
-            rotateServer()
-        } finally {
-            conn?.disconnect()
         }
-        return results
+
+        Log.w(TAG, "All RadioBrowser mirrors failed ($contextTag): ${lastError?.message}")
+        return emptyList()
     }
 }
