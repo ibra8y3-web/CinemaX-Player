@@ -870,6 +870,7 @@ private fun AdhanSettingsAndVoicesTabContent(
     val preMinutes by prayerManager.preAdhanMinutesBefore.collectAsState()
     val postMinutes by prayerManager.postAdhanMinutesAfter.collectAsState()
     val volumePercent by prayerManager.adhanVolumePercent.collectAsState()
+    val takbirOnly by prayerManager.adhanTakbirOnly.collectAsState()
     val vibrationEnabled by prayerManager.adhanVibrationEnabled.collectAsState()
 
     var voiceForPerPrayerAssignment by remember { mutableStateOf<AdhanVoice?>(null) }
@@ -880,6 +881,82 @@ private fun AdhanSettingsAndVoicesTabContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        // 0. Adhan playback mode, saved across app restarts.
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1F4A)),
+                border = BorderStroke(1.dp, Color(0xFF272D66)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        "طريقة تشغيل الأذان",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { prayerManager.setAdhanTakbirOnly(false) }
+                                .testTag("adhan_mode_full"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (!takbirOnly) Color(0xFF194D4A) else Color(0xFF141943)
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (!takbirOnly) Color(0xFF2EE6A6) else Color(0xFF363D80)
+                            )
+                        ) {
+                            Text(
+                                "الأذان كامل",
+                                color = if (!takbirOnly) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp)
+                            )
+                        }
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { prayerManager.setAdhanTakbirOnly(true) }
+                                .testTag("adhan_mode_takbir"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (takbirOnly) Color(0xFF194D4A) else Color(0xFF141943)
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (takbirOnly) Color(0xFF2EE6A6) else Color(0xFF363D80)
+                            )
+                        ) {
+                            Text(
+                                "التكبير فقط",
+                                color = if (takbirOnly) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp)
+                            )
+                        }
+                    }
+                    if (takbirOnly) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "يشغّل مطلع تسجيل المؤذن المختار لمدة 9 ثوانٍ تقريبًا ثم يتوقف تلقائيًا؛ لا يوجد حاليًا ملف تكبير مستقل داخل التطبيق.",
+                            color = Color(0xFFA9B4D6),
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+        }
+
         // 1. User-Controlled Muezzin Policy Card
         item {
             Card(
