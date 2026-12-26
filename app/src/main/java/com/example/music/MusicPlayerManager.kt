@@ -363,6 +363,9 @@ class MusicPlayerManager private constructor(private val appContext: Context) {
         }
     }
 
+    fun getSavedPositionMs(audio: LocalAudio): Long =
+        resumePrefs.getLong(resumeKey(audio), 0L).coerceAtLeast(0L)
+
     private fun resumeKey(audio: LocalAudio): String = "position:${audio.contentUri}"
 
     private fun clearSavedPosition(audio: LocalAudio?) {
