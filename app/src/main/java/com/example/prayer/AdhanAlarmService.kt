@@ -77,7 +77,7 @@ class AdhanAlarmService : Service() {
 
         currentPrayerName = prayerName
         currentCityName = cityName
-        currentMuazzinName = if (takbirOnly) "التكبير المختصر • ${voice.muazzinName}" else voice.muazzinName
+        currentMuazzinName = if (takbirOnly) "مطلع الأذان • ${voice.muazzinName}" else voice.muazzinName
 
         val notification = buildNotification(prayerName, cityName, currentMuazzinName)
         try {
