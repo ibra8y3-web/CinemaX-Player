@@ -119,16 +119,17 @@ private fun createRadioBrowseSource(
     selectedCategory: RadioCategory?
 ): RadioBrowseSource {
     val query = searchQuery.trim()
+    val country = selectedCountry
     return when {
         query.length >= 2 -> RadioBrowseSource(
             key = "search:${query.lowercase()}",
             initialLimit = 150
         ) { limit, offset -> RadioBrowserApiClient.searchStations(query, limit, offset) }
 
-        selectedCountry != null -> RadioBrowseSource(
-            key = "country:${selectedCountry.lowercase()}",
+        country != null -> RadioBrowseSource(
+            key = "country:${country.lowercase()}",
             initialLimit = 200
-        ) { limit, offset -> RadioBrowserApiClient.getStationsByCountry(selectedCountry, limit, offset) }
+        ) { limit, offset -> RadioBrowserApiClient.getStationsByCountry(country, limit, offset) }
 
         selectedCategory == RadioCategory.QURAN -> RadioBrowseSource(
             key = "category:quran",
@@ -306,7 +307,7 @@ fun RadioScreen(
     val filteredStations = remember(searchQuery, selectedCategory, selectedCountry, showOnlyFavorites, favorites, combinedStations) {
         combinedStations.filter { station ->
             val matchesCategory = selectedCategory == null || station.category == selectedCategory
-            val matchesCountry = selectedCountry == null || station.country.contains(selectedCountry, ignoreCase = true)
+            val matchesCountry = selectedCountry?.let { station.country.contains(it, ignoreCase = true) } ?: true
             val matchesSearch = searchQuery.isBlank() ||
                     station.titleAr.contains(searchQuery.trim(), ignoreCase = true) ||
                     station.reciterOrDesc.contains(searchQuery.trim(), ignoreCase = true) ||
