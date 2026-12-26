@@ -106,6 +106,82 @@ import com.example.ui.screens.quran.QuranReaderScreen
 import com.example.ui.theme.cinemaBackground
 import com.example.ui.theme.BrandGradient
 
+private data class RadioBrowseSource(
+    val key: String,
+    val initialLimit: Int,
+    val nextPageLimit: Int = 100,
+    val fetchPage: suspend (limit: Int, offset: Int) -> List<RadioStation>
+)
+
+private fun createRadioBrowseSource(
+    searchQuery: String,
+    selectedCountry: String?,
+    selectedCategory: RadioCategory?
+): RadioBrowseSource {
+    val query = searchQuery.trim()
+    return when {
+        query.length >= 2 -> RadioBrowseSource(
+            key = "search:${query.lowercase()}",
+            initialLimit = 150
+        ) { limit, offset -> RadioBrowserApiClient.searchStations(query, limit, offset) }
+
+        selectedCountry != null -> RadioBrowseSource(
+            key = "country:${selectedCountry.lowercase()}",
+            initialLimit = 200
+        ) { limit, offset -> RadioBrowserApiClient.getStationsByCountry(selectedCountry, limit, offset) }
+
+        selectedCategory == RadioCategory.QURAN -> RadioBrowseSource(
+            key = "category:quran",
+            initialLimit = 200
+        ) { limit, offset -> RadioBrowserApiClient.getStationsByTag("quran", limit, offset) }
+
+        selectedCategory == RadioCategory.ARABIC_RADIO -> RadioBrowseSource(
+            key = "category:arabic",
+            initialLimit = 200
+        ) { limit, offset -> RadioBrowserApiClient.getStationsByTag("arabic", limit, offset) }
+
+        selectedCategory == RadioCategory.FRANCE_GLOBAL -> RadioBrowseSource(
+            key = "category:france",
+            initialLimit = 200
+        ) { limit, offset -> RadioBrowserApiClient.getStationsByCountry("France", limit, offset) }
+
+        selectedCategory == RadioCategory.TURKISH_RADIO -> RadioBrowseSource(
+            key = "category:turkey",
+            initialLimit = 200
+        ) { limit, offset -> RadioBrowserApiClient.getStationsByCountry("Turkey", limit, offset) }
+
+        selectedCategory == RadioCategory.UK_USA -> RadioBrowseSource(
+            key = "category:uk-usa",
+            initialLimit = 100,
+            nextPageLimit = 50
+        ) { limit, offset ->
+            val uk = RadioBrowserApiClient.getStationsByCountry("United Kingdom", limit, offset)
+            val us = RadioBrowserApiClient.getStationsByCountry("United States", limit, offset)
+            (uk + us).distinctBy { it.streamUrl }
+        }
+
+        selectedCategory == RadioCategory.TARAB -> RadioBrowseSource(
+            key = "category:classical",
+            initialLimit = 150
+        ) { limit, offset -> RadioBrowserApiClient.getStationsByTag("classical", limit, offset) }
+
+        selectedCategory == RadioCategory.MUSIC_RELAX -> RadioBrowseSource(
+            key = "category:chillout",
+            initialLimit = 150
+        ) { limit, offset -> RadioBrowserApiClient.getStationsByTag("chillout", limit, offset) }
+
+        selectedCategory == RadioCategory.WORLD_GLOBAL -> RadioBrowseSource(
+            key = "category:top-voted",
+            initialLimit = 200
+        ) { limit, offset -> RadioBrowserApiClient.getTopVotedStations(limit, offset) }
+
+        else -> RadioBrowseSource(
+            key = "all:top-clicks",
+            initialLimit = 250
+        ) { limit, offset -> RadioBrowserApiClient.getTopClickStations(limit, offset) }
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun RadioScreen(
@@ -149,71 +225,45 @@ fun RadioScreen(
     var isSearchingOnline by remember { mutableStateOf(false) }
     var currentOffset by remember { mutableStateOf(0) }
     var isLoadingMore by remember { mutableStateOf(false) }
+    var browseRequestVersion by remember { mutableStateOf(0) }
+    var onlineLoadError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     val allStations = RadioCatalog.stations
+    val browseSource = remember(searchQuery, selectedCategory, selectedCountry) {
+        createRadioBrowseSource(searchQuery, selectedCountry, selectedCategory)
+    }
 
-    // Search and dynamic country stations from online Radio-Browser API (45,000+ real stations)
-    LaunchedEffect(searchQuery, selectedCategory, selectedCountry) {
+    // Keep the current list visible until a new request succeeds. A failed mirror must not
+    // replace hundreds of working stations with an empty list.
+    LaunchedEffect(browseSource.key) {
+        val requestVersion = browseRequestVersion + 1
+        browseRequestVersion = requestVersion
         currentOffset = 0
-        val q = searchQuery.trim()
-        if (q.length >= 2) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.searchStations(q, limit = 150, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else if (selectedCountry != null) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getStationsByCountry(selectedCountry!!, limit = 200, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else if (selectedCategory == RadioCategory.QURAN) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getStationsByTag("quran", limit = 200, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else if (selectedCategory == RadioCategory.ARABIC_RADIO) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getStationsByTag("arabic", limit = 200, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else if (selectedCategory == RadioCategory.FRANCE_GLOBAL) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getStationsByCountry("France", limit = 200, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else if (selectedCategory == RadioCategory.TURKISH_RADIO) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getStationsByCountry("Turkey", limit = 200, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else if (selectedCategory == RadioCategory.UK_USA) {
-            isSearchingOnline = true
-            val resultsUk = RadioBrowserApiClient.getStationsByCountry("United Kingdom", limit = 100, offset = 0)
-            val resultsUs = RadioBrowserApiClient.getStationsByCountry("United States", limit = 100, offset = 0)
-            onlineStations = (resultsUk + resultsUs).distinctBy { it.streamUrl }
-            isSearchingOnline = false
-        } else if (selectedCategory == RadioCategory.TARAB) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getStationsByTag("classical", limit = 150, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else if (selectedCategory == RadioCategory.MUSIC_RELAX) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getStationsByTag("chillout", limit = 150, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else if (selectedCategory == RadioCategory.WORLD_GLOBAL) {
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getTopVotedStations(limit = 200, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
-        } else {
-            // Default: Load top global clicked stations so the screen is immediately populated with hundreds of real streams
-            isSearchingOnline = true
-            val results = RadioBrowserApiClient.getTopClickStations(limit = 250, offset = 0)
-            onlineStations = results
-            isSearchingOnline = false
+        isLoadingMore = false
+        isSearchingOnline = true
+        onlineLoadError = null
+
+        try {
+            val results = browseSource.fetchPage(browseSource.initialLimit, 0)
+            if (requestVersion == browseRequestVersion) {
+                if (results.isNotEmpty()) {
+                    onlineStations = results.distinctBy { it.streamUrl }
+                    currentOffset = browseSource.initialLimit
+                } else {
+                    onlineLoadError = "تعذر جلب محطات جديدة الآن؛ احتفظنا بالقائمة الحالية."
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (requestVersion == browseRequestVersion) {
+                onlineLoadError = "تعذر الاتصال بمصادر الراديو؛ لم نحذف المحطات الموجودة."
+            }
+        } finally {
+            if (requestVersion == browseRequestVersion) {
+                isSearchingOnline = false
+            }
         }
     }
 
@@ -253,15 +303,16 @@ fun RadioScreen(
         (allStations + onlineStations).distinctBy { it.streamUrl }
     }
 
-    val filteredStations = remember(searchQuery, selectedCategory, showOnlyFavorites, favorites, combinedStations) {
+    val filteredStations = remember(searchQuery, selectedCategory, selectedCountry, showOnlyFavorites, favorites, combinedStations) {
         combinedStations.filter { station ->
             val matchesCategory = selectedCategory == null || station.category == selectedCategory
+            val matchesCountry = selectedCountry == null || station.country.contains(selectedCountry, ignoreCase = true)
             val matchesSearch = searchQuery.isBlank() ||
                     station.titleAr.contains(searchQuery.trim(), ignoreCase = true) ||
                     station.reciterOrDesc.contains(searchQuery.trim(), ignoreCase = true) ||
                     station.country.contains(searchQuery.trim(), ignoreCase = true)
             val matchesFavorite = !showOnlyFavorites || favorites.contains(station.id)
-            matchesCategory && matchesSearch && matchesFavorite
+            matchesCategory && matchesCountry && matchesSearch && matchesFavorite
         }
     }
 
@@ -722,33 +773,56 @@ fun RadioScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "المعروض حالياً: ${combinedStations.size} محطة من أصل +45,000 إذاعة حقيقية عالمية",
+                        text = "المعروض حالياً: ${filteredStations.size} محطة من أصل +45,000 إذاعة حقيقية عالمية",
                         color = Color(0xFFA9B4D6),
                         fontSize = 11.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
+                    onlineLoadError?.let { message ->
+                        Text(
+                            text = message,
+                            color = Color(0xFFFFC857),
+                            fontSize = 10.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = {
                             if (!isLoadingMore) {
+                                val requestVersion = browseRequestVersion
+                                val source = browseSource
+                                val nextOffset = currentOffset
+                                val pageLimit = if (nextOffset == 0) source.initialLimit else source.nextPageLimit
                                 isLoadingMore = true
                                 scope.launch {
-                                    val nextOffset = currentOffset + 100
-                                    val more: List<RadioStation> = when {
-                                        searchQuery.isNotBlank() -> RadioBrowserApiClient.searchStations(searchQuery.trim(), limit = 100, offset = nextOffset)
-                                        selectedCountry != null -> RadioBrowserApiClient.getStationsByCountry(selectedCountry!!, limit = 100, offset = nextOffset)
-                                        selectedCategory == RadioCategory.QURAN -> RadioBrowserApiClient.getStationsByTag("quran", limit = 100, offset = nextOffset)
-                                        selectedCategory == RadioCategory.ARABIC_RADIO -> RadioBrowserApiClient.getStationsByTag("arabic", limit = 100, offset = nextOffset)
-                                        selectedCategory == RadioCategory.FRANCE_GLOBAL -> RadioBrowserApiClient.getStationsByCountry("France", limit = 100, offset = nextOffset)
-                                        selectedCategory == RadioCategory.TURKISH_RADIO -> RadioBrowserApiClient.getStationsByCountry("Turkey", limit = 100, offset = nextOffset)
-                                        selectedCategory == RadioCategory.UK_USA -> RadioBrowserApiClient.getStationsByCountry("United Kingdom", limit = 100, offset = nextOffset)
-                                        else -> RadioBrowserApiClient.getTopClickStations(limit = 100, offset = nextOffset)
+                                    try {
+                                        val more = source.fetchPage(pageLimit, nextOffset)
+                                        if (requestVersion == browseRequestVersion && source.key == browseSource.key) {
+                                            if (more.isNotEmpty()) {
+                                                onlineStations = if (nextOffset == 0) {
+                                                    more.distinctBy { it.streamUrl }
+                                                } else {
+                                                    (onlineStations + more).distinctBy { it.streamUrl }
+                                                }
+                                                currentOffset = nextOffset + pageLimit
+                                                onlineLoadError = null
+                                            } else {
+                                                onlineLoadError = "لم يصل المزيد من المحطات من الخادم؛ القائمة الحالية لم تتغير."
+                                            }
+                                        }
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        if (requestVersion == browseRequestVersion) {
+                                            onlineLoadError = "تعذر جلب الدفعة الجديدة؛ احتفظنا بالمحطات الحالية."
+                                        }
+                                    } finally {
+                                        if (requestVersion == browseRequestVersion) {
+                                            isLoadingMore = false
+                                        }
                                     }
-                                    if (more.isNotEmpty()) {
-                                        onlineStations = (onlineStations + more).distinctBy { it.streamUrl }
-                                        currentOffset = nextOffset
-                                    }
-                                    isLoadingMore = false
                                 }
                             }
                         },
