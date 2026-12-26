@@ -767,7 +767,7 @@ fun RadioScreen(
             )
         }
 
-        // Load More Real Stations (Pagination from +45,000 real global stations)
+        // Load more live results. Counts below are always based on stations actually loaded.
         item {
             Card(
                 shape = RoundedCornerShape(12.dp),
@@ -783,7 +783,7 @@ fun RadioScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "المعروض حالياً: ${filteredStations.size} محطة من أصل +45,000 إذاعة حقيقية عالمية",
+                        text = "المعروض حالياً: ${filteredStations.size} محطة",
                         color = Color(0xFFA9B4D6),
                         fontSize = 11.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -857,7 +857,7 @@ fun RadioScreen(
                         } else {
                             Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("استكشاف المزيد (+100 محطة إذاعية حقيقية)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("استكشاف المزيد من المحطات", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
