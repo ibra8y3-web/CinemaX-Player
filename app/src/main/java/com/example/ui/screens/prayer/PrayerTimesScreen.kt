@@ -871,6 +871,7 @@ private fun AdhanSettingsAndVoicesTabContent(
     val postMinutes by prayerManager.postAdhanMinutesAfter.collectAsState()
     val volumePercent by prayerManager.adhanVolumePercent.collectAsState()
     val takbirOnly by prayerManager.adhanTakbirOnly.collectAsState()
+    val takbirCount by prayerManager.adhanTakbirCount.collectAsState()
     val vibrationEnabled by prayerManager.adhanVibrationEnabled.collectAsState()
 
     var voiceForPerPrayerAssignment by remember { mutableStateOf<AdhanVoice?>(null) }
@@ -897,7 +898,7 @@ private fun AdhanSettingsAndVoicesTabContent(
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Card(
                             modifier = Modifier
                                 .weight(1f)
@@ -915,42 +916,70 @@ private fun AdhanSettingsAndVoicesTabContent(
                             Text(
                                 "الأذان كامل",
                                 color = if (!takbirOnly) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
-                                fontSize = 12.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp)
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp)
                             )
                         }
                         Card(
                             modifier = Modifier
                                 .weight(1f)
-                                .clickable { prayerManager.setAdhanTakbirOnly(true) }
-                                .testTag("adhan_mode_takbir"),
+                                .clickable { prayerManager.setAdhanTakbirCount(2) }
+                                .testTag("adhan_mode_takbir_2"),
                             shape = RoundedCornerShape(10.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = if (takbirOnly) Color(0xFF194D4A) else Color(0xFF141943)
+                                containerColor = if (takbirOnly && takbirCount == 2) Color(0xFF194D4A) else Color(0xFF141943)
                             ),
                             border = BorderStroke(
                                 1.dp,
-                                if (takbirOnly) Color(0xFF2EE6A6) else Color(0xFF363D80)
+                                if (takbirOnly && takbirCount == 2) Color(0xFF2EE6A6) else Color(0xFF363D80)
                             )
                         ) {
                             Text(
-                                "مطلع الأذان • 9 ثوانٍ",
-                                color = if (takbirOnly) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
-                                fontSize = 12.sp,
+                                "الله أكبر ×2",
+                                color = if (takbirOnly && takbirCount == 2) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp)
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp)
+                            )
+                        }
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { prayerManager.setAdhanTakbirCount(3) }
+                                .testTag("adhan_mode_takbir_3"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (takbirOnly && takbirCount == 3) Color(0xFF194D4A) else Color(0xFF141943)
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (takbirOnly && takbirCount == 3) Color(0xFF2EE6A6) else Color(0xFF363D80)
+                            )
+                        ) {
+                            Text(
+                                "الله أكبر ×3",
+                                color = if (takbirOnly && takbirCount == 3) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp)
                             )
                         }
                     }
                     if (takbirOnly) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            "يشغّل أول 9 ثوانٍ تقريبًا من تسجيل المؤذن المختار ثم يتوقف. هذا اختصار زمني وليس تسجيلاً مستقلاً لعبارة «الله أكبر الله أكبر» فقط.",
+                            "يستخدم تسجيلًا مستقلًا لعبارة «الله أكبر» ويكررها بالعدد المحدد. الأذان الكامل يظل من تسجيل المؤذن المختار.",
                             color = Color(0xFFA9B4D6),
                             fontSize = 10.sp
+                        )
+                        Text(
+                            "مصدر التسجيل: Assem Khidhr • Wikimedia Commons • CC BY-SA 4.0",
+                            color = Color(0xFF8B96BD),
+                            fontSize = 9.sp
                         )
                     }
                 }

@@ -355,7 +355,7 @@ fun RadioScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("الراديو", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("أكثر من 45 ألف محطة من كل العالم", color = Color(0xDDFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("محطات إذاعية من كل العالم", color = Color(0xDDFFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(
                     onClick = { showSleepTimerDialog = true },
@@ -767,7 +767,7 @@ fun RadioScreen(
             )
         }
 
-        // Load More Real Stations (Pagination from +45,000 real global stations)
+        // Load more live results. Counts below are always based on stations actually loaded.
         item {
             Card(
                 shape = RoundedCornerShape(12.dp),
@@ -783,7 +783,7 @@ fun RadioScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "المعروض حالياً: ${filteredStations.size} محطة من أصل +45,000 إذاعة حقيقية عالمية",
+                        text = "المعروض حالياً: ${filteredStations.size} محطة",
                         color = Color(0xFFA9B4D6),
                         fontSize = 11.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -811,18 +811,22 @@ fun RadioScreen(
                                         val more = source.fetchPage(pageLimit, nextOffset)
                                         if (requestVersion == browseRequestVersion && source.key == browseSource.key) {
                                             if (more.isNotEmpty()) {
-                                                val updatedStations = if (nextOffset == 0) {
-                                                    more.distinctBy { it.streamUrl }
-                                                } else {
-                                                    (onlineStations + more).distinctBy { it.streamUrl }
-                                                }
-                                                onlineStationsBySource = onlineStationsBySource +
-                                                        (source.key to updatedStations)
+                                                val updatedStations = (onlineStations + more)
+                                                    .distinctBy { it.streamUrl }
+                                                val newlyAddedCount = updatedStations.size - onlineStations.size
+                                                // Move by the requested API page, not by the deduplicated UI count.
+                                                // A page containing only duplicates must not inflate the station counter.
                                                 offsetsBySource = offsetsBySource +
                                                         (source.key to (nextOffset + pageLimit))
-                                                onlineLoadError = null
+                                                if (newlyAddedCount > 0) {
+                                                    onlineStationsBySource = onlineStationsBySource +
+                                                            (source.key to updatedStations)
+                                                    onlineLoadError = null
+                                                } else {
+                                                    onlineLoadError = "هذه الدفعة لم تحتوِ على محطات جديدة؛ العدد المعروض لم يتغير."
+                                                }
                                             } else {
-                                                onlineLoadError = "لم يصل المزيد من المحطات من الخادم؛ القائمة الحالية لم تتغير."
+                                                onlineLoadError = "لم تصل محطات إضافية من الخادم؛ القائمة الحالية لم تتغير."
                                             }
                                         }
                                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -857,7 +861,7 @@ fun RadioScreen(
                         } else {
                             Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("استكشاف المزيد (+100 محطة إذاعية حقيقية)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("استكشاف المزيد من المحطات", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

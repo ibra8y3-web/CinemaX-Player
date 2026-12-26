@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,6 +79,12 @@ import androidx.compose.material.icons.filled.ArrowBack
 import com.example.ui.screens.IslamicHubScreen
 import com.example.ui.theme.cinemaBackground
 import com.example.ui.theme.BrandGradient
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -106,6 +114,9 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
     val windowSizeInfo = rememberWindowSizeInfo()
+    val density = LocalDensity.current
+    val maxResumeFabDragX = with(density) { 280.dp.toPx() }
+    val maxResumeFabDragY = with(density) { 440.dp.toPx() }
 
     val videos by viewModel.videos.collectAsState()
     val folders by viewModel.folders.collectAsState()
@@ -114,6 +125,14 @@ fun MainScreen(
     val resumePositions = remember(playHistory) {
         playHistory.associate { it.videoUri to it.lastPositionMs }
     }
+    val lastResumableVideo = remember(playHistory) {
+        playHistory
+            .filter { history ->
+                history.lastPositionMs > 3_000L &&
+                    (history.durationMs <= 0L || history.lastPositionMs < history.durationMs - 5_000L)
+            }
+            .maxByOrNull { it.lastPlayedTimestamp }
+    }
     val vaultItems by viewModel.vaultItems.collectAsState()
     val nightShield by viewModel.prefsManager.nightShield.collectAsState()
 
@@ -121,6 +140,8 @@ fun MainScreen(
     var showGateway by remember { mutableStateOf(true) }
     var showVault by remember { mutableStateOf(false) }
     var showVideoTools by remember { mutableStateOf(false) }
+    var resumeFabDragX by remember { mutableFloatStateOf(0f) }
+    var resumeFabDragY by remember { mutableFloatStateOf(0f) }
     val isPlayerActive by viewModel.isPlayerActive.collectAsState()
     val isInPipMode by viewModel.isInPipMode.collectAsState()
     val requestedNavTab by viewModel.requestedNavTab.collectAsState()
@@ -132,6 +153,12 @@ fun MainScreen(
             showGateway = false
             viewModel.consumeRequestedNavTab()
         }
+    }
+
+    // On a fresh launch, go straight to the library when an unfinished video
+    // is available so the draggable Resume action is immediately reachable.
+    LaunchedEffect(lastResumableVideo?.videoUri) {
+        if (lastResumableVideo != null) showGateway = false
     }
 
     LaunchedEffect(incomingShareRequest?.id) {
@@ -443,6 +470,81 @@ fun MainScreen(
                     .fillMaxSize()
                     .background(Color(0x20FFA000))
             )
+        }
+
+        // Draggable quick action: resume the most recently watched unfinished video.
+        lastResumableVideo?.let { history ->
+            if (!isPlayerActive && !isInPipMode && !showVault && !showVideoTools) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 18.dp, bottom = 104.dp)
+                        .offset {
+                            IntOffset(resumeFabDragX.roundToInt(), resumeFabDragY.roundToInt())
+                        }
+                        .pointerInput(maxResumeFabDragX, maxResumeFabDragY) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                resumeFabDragX = (resumeFabDragX + dragAmount.x)
+                                    .coerceIn(-maxResumeFabDragX, 0f)
+                                resumeFabDragY = (resumeFabDragY + dragAmount.y)
+                                    .coerceIn(-maxResumeFabDragY, 0f)
+                            }
+                        }
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(BrandGradient)
+                        .clickable {
+                            viewModel.radioManager.stop()
+                            viewModel.musicPlayerManager.pause()
+                            val playlist = videos.map { video ->
+                                PlaylistItem(
+                                    uri = video.uri,
+                                    title = video.title,
+                                    durationMs = video.durationMs,
+                                    isLiveStream = false
+                                )
+                            }
+                            val matchingIndex = playlist.indexOfFirst { it.uri == history.videoUri }
+                            if (matchingIndex >= 0) {
+                                viewModel.playerManager.setPlaylist(playlist, matchingIndex)
+                            } else {
+                                viewModel.playerManager.setPlaylist(
+                                    listOf(
+                                        PlaylistItem(
+                                            uri = history.videoUri,
+                                            title = history.title,
+                                            durationMs = history.durationMs,
+                                            isLiveStream = false
+                                        )
+                                    ),
+                                    0
+                                )
+                            }
+                            viewModel.playerManager.playMedia(
+                                uriString = history.videoUri,
+                                title = history.title,
+                                startPositionMs = history.lastPositionMs,
+                                isLiveStream = false,
+                                resumeIfAvailable = false
+                            )
+                            viewModel.setPlayerActive(true)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .testTag("draggable_resume_video_fab"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.PlayCircle, contentDescription = null, tint = Color(0xFF0E1230))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "استكمال",
+                            color = Color(0xFF0E1230),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
         }
 
         // Encrypt Video to Vault Dialog

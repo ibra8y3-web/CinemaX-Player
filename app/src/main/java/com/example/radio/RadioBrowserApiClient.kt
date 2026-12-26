@@ -12,24 +12,79 @@ import java.net.URLEncoder
 
 /**
  * عميل الوصول إلى مكتبة الراديو المفتوحة العالمية (Radio Browser API)
- * يتيح البحث وتصفح أكثر من 45,000 محطة إذاعية حقيقية تبث في جميع دول العالم
- * (فرنسا، بريطانيا، أمريكا، مصر، تركيا، ألمانيا، إسبانيا، المغرب، السعودية، إلخ).
+ * يتيح البحث والتصفح المباشر لمحطات Radio-Browser. لا يفترض هذا العميل إجمالي عدد ثابت للمحطات.
  */
 object RadioBrowserApiClient {
 
     private const val TAG = "RadioBrowserClient"
     
-    // مرايا خوادم راديو براوزر لضمان العمل الدائم 100%
-    private val SERVERS = listOf(
+    // Use the official round-robin entry point, then discover currently active mirrors.
+    private const val SERVER_DISCOVERY_URL = "https://all.api.radio-browser.info/json/servers"
+    private val FALLBACK_SERVERS = listOf(
+        "https://all.api.radio-browser.info",
         "https://de1.api.radio-browser.info",
         "https://nl1.api.radio-browser.info",
         "https://at1.api.radio-browser.info"
     )
 
+    @Volatile private var activeServers: List<String> = FALLBACK_SERVERS
     @Volatile private var currentServerIndex = 0
+    @Volatile private var lastServerDiscoveryMs = 0L
+
+    private fun refreshActiveServersIfNeeded() {
+        val now = System.currentTimeMillis()
+        if (now - lastServerDiscoveryMs < 10 * 60 * 1000L) return
+
+        synchronized(this) {
+            val checkedAt = System.currentTimeMillis()
+            if (checkedAt - lastServerDiscoveryMs < 10 * 60 * 1000L) return
+            // Set the timestamp before the request so parallel callers do not stampede discovery.
+            lastServerDiscoveryMs = checkedAt
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(SERVER_DISCOVERY_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 2500
+                    readTimeout = 2500
+                    setRequestProperty("User-Agent", "CinemaX/2.0")
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) return
+
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val json = JSONArray(body)
+                val discovered = buildList {
+                    for (index in 0 until json.length()) {
+                        val name = json.optJSONObject(index)?.optString("name")?.trim().orEmpty()
+                        if (name.endsWith(".api.radio-browser.info", ignoreCase = true) &&
+                            name.matches(Regex("[A-Za-z0-9.-]+"))
+                        ) {
+                            add("https://$name")
+                        }
+                    }
+                }.distinct()
+
+                if (discovered.isNotEmpty()) {
+                    activeServers = (discovered + "https://all.api.radio-browser.info").distinct()
+                    currentServerIndex = 0
+                    Log.i(TAG, "Discovered ${discovered.size} active Radio-Browser mirrors")
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not refresh Radio-Browser mirror list; using cached mirrors: ${error.message}")
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+
+    private fun getAvailableServers(): List<String> {
+        refreshActiveServersIfNeeded()
+        return activeServers
+    }
 
     private fun getBaseUrl(): String {
-        return SERVERS[currentServerIndex % SERVERS.size]
+        val servers = getAvailableServers()
+        return servers[currentServerIndex.mod(servers.size)]
     }
 
     suspend fun searchStations(query: String, limit: Int = 150, offset: Int = 0): List<RadioStation> = withContext(Dispatchers.IO) {
@@ -69,16 +124,17 @@ object RadioBrowserApiClient {
             return emptyList()
         }
 
-        val firstServerIndex = currentServerIndex
+        val servers = getAvailableServers()
+        val firstServerIndex = currentServerIndex.mod(servers.size)
         var lastError: Exception? = null
 
-        // Retry the same request on each public mirror before returning an empty result.
-        for (attempt in SERVERS.indices) {
-            val serverIndex = (firstServerIndex + attempt) % SERVERS.size
+        // Retry the same request on every discovered live mirror before returning an empty result.
+        for (attempt in servers.indices) {
+            val serverIndex = (firstServerIndex + attempt) % servers.size
             var conn: HttpURLConnection? = null
 
             try {
-                val url = URL(SERVERS[serverIndex] + requestPath)
+                val url = URL(servers[serverIndex] + requestPath)
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 5000
@@ -96,6 +152,10 @@ object RadioBrowserApiClient {
 
                 val responseBody = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val jsonArray = JSONArray(responseBody)
+                if (jsonArray.length() == 0) {
+                    lastError = IllegalStateException("Mirror returned an empty page")
+                    continue
+                }
                 val results = mutableListOf<RadioStation>()
 
                 for (i in 0 until jsonArray.length()) {
@@ -111,7 +171,8 @@ object RadioBrowserApiClient {
                     val tags = obj.optString("tags", "").trim()
                     val favicon = obj.optString("favicon", "").takeIf { it.isNotBlank() }
                     val bitrate = obj.optInt("bitrate", 64).let { if (it <= 0) 64 else it }
-                    val uuid = obj.optString("stationuuid", "rb_${System.currentTimeMillis()}_$i")
+                    val uuid = obj.optString("stationuuid").takeIf { it.isNotBlank() }
+                        ?: java.util.UUID.nameUUIDFromBytes(streamUrl.toByteArray(Charsets.UTF_8)).toString()
 
                     val category = when {
                         country.contains("France", ignoreCase = true) || tags.contains("french", ignoreCase = true) ->
@@ -156,14 +217,19 @@ object RadioBrowserApiClient {
                     )
                 }
 
-                // Remember the mirror that answered successfully, including valid empty searches.
+                // Prefer a mirror that returned usable station records. An empty or unusable
+                // response is retried on the remaining mirrors before reporting no results.
+                if (results.isEmpty()) {
+                    lastError = IllegalStateException("Mirror returned no usable station records")
+                    continue
+                }
                 currentServerIndex = serverIndex
                 return results
             } catch (error: Exception) {
                 lastError = error
                 Log.w(
                     TAG,
-                    "RadioBrowser mirror ${SERVERS[serverIndex]} failed ($contextTag): ${error.message}"
+                    "RadioBrowser mirror ${servers[serverIndex]} failed ($contextTag): ${error.message}"
                 )
             } finally {
                 conn?.disconnect()

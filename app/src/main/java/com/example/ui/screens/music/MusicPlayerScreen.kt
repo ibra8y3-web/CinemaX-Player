@@ -1050,16 +1050,7 @@ private fun AudioPlayerControlBar(
     onCutAudio: () -> Unit = {},
     onShareAudio: () -> Unit = {}
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "vinyl")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
-    )
+    var isExpanded by remember(audio.id) { mutableStateOf(false) }
 
     Card(
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
@@ -1068,30 +1059,81 @@ private fun AudioPlayerControlBar(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            val compactDuration = durationMs.takeIf { it > 0L }
+                ?: audio.durationMs.takeIf { it > 0L }
+                ?: 0L
+            val compactProgress = if (compactDuration > 0L) {
+                (currentPosMs.toFloat() / compactDuration.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+
+            if (!isExpanded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = audio.title,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = audio.artist,
+                            color = Color(0xFFA9B4D6),
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onTogglePlay,
+                        modifier = Modifier.size(34.dp).testTag("audio_play_pause_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "إيقاف مؤقت" else "تشغيل",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    TextButton(
+                        onClick = { isExpanded = true },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Text("المزيد", color = Color(0xFF9D7BFF), fontSize = 10.sp)
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(30.dp).testTag("mini_player_close_btn")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "إغلاق المشغل", tint = Color(0xFFFF6B8B), modifier = Modifier.size(17.dp))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xFF363D80))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(compactProgress)
+                            .height(3.dp)
+                            .background(Color(0xFF9D7BFF))
+                    )
+                }
+            } else {
             // Row 1: Track Identity + Quick Studio Tools (Cut, Share, Close)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF272D66))
-                        .border(1.5.dp, Color(0xFF9D7BFF), CircleShape)
-                        .rotate(if (isPlaying) rotation else 0f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Album,
-                        contentDescription = null,
-                        tint = Color(0xFF9D7BFF),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = audio.title,
@@ -1108,6 +1150,13 @@ private fun AudioPlayerControlBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                TextButton(
+                    onClick = { isExpanded = false },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text("تصغير", color = Color(0xFF9D7BFF), fontSize = 10.sp)
                 }
 
                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 32.dp) {
@@ -1247,6 +1296,7 @@ private fun AudioPlayerControlBar(
                         )
                     }
                 }
+            }
             }
         }
     }

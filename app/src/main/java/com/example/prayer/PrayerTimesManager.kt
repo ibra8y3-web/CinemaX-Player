@@ -157,6 +157,8 @@ class PrayerTimesManager(private val context: Context) : SensorEventListener, Lo
     private val prefs = context.getSharedPreferences("nova_prayer_prefs", Context.MODE_PRIVATE)
     private val _adhanTakbirOnly = MutableStateFlow(prefs.getBoolean("adhan_takbir_only", false))
     val adhanTakbirOnly: StateFlow<Boolean> = _adhanTakbirOnly.asStateFlow()
+    private val _adhanTakbirCount = MutableStateFlow(prefs.getInt("adhan_takbir_count", 2).coerceIn(2, 3))
+    val adhanTakbirCount: StateFlow<Int> = _adhanTakbirCount.asStateFlow()
 
     private val _calculationMethod = MutableStateFlow(CalculationMethod.EGYPT)
     val calculationMethod: StateFlow<CalculationMethod> = _calculationMethod.asStateFlow()
@@ -283,6 +285,16 @@ class PrayerTimesManager(private val context: Context) : SensorEventListener, Lo
     fun setAdhanTakbirOnly(enabled: Boolean) {
         _adhanTakbirOnly.value = enabled
         prefs.edit().putBoolean("adhan_takbir_only", enabled).apply()
+    }
+
+    fun setAdhanTakbirCount(count: Int) {
+        val selectedCount = count.coerceIn(2, 3)
+        _adhanTakbirCount.value = selectedCount
+        _adhanTakbirOnly.value = true
+        prefs.edit()
+            .putBoolean("adhan_takbir_only", true)
+            .putInt("adhan_takbir_count", selectedCount)
+            .apply()
     }
 
     fun selectDhikr(phrase: DhikrPhrase) {
