@@ -12,7 +12,9 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -30,11 +32,14 @@ class AdhanAlarmService : Service() {
     private var currentPrayerName: String = "الصلاة"
     private var currentCityName: String = ""
     private var currentMuazzinName: String = ""
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var takbirStopRunnable: Runnable? = null
 
     companion object {
         const val CHANNEL_ID = "PRAYER_ADHAN_CHANNEL"
         const val NOTIFICATION_ID = 9001
         const val ACTION_STOP_ADHAN = "com.example.cinemax.ACTION_STOP_ADHAN"
+        private const val TAKBIR_ONLY_DURATION_MS = 9_000L
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -68,10 +73,11 @@ class AdhanAlarmService : Service() {
                 ?: AdhanVoicesCatalog.voices.first().id
         }
         val voice = AdhanVoicesCatalog.getVoiceById(resolvedId)
+        val takbirOnly = prefs.getBoolean("adhan_takbir_only", false)
 
         currentPrayerName = prayerName
         currentCityName = cityName
-        currentMuazzinName = voice.muazzinName
+        currentMuazzinName = if (takbirOnly) "التكبير المختصر • ${voice.muazzinName}" else voice.muazzinName
 
         val notification = buildNotification(prayerName, cityName, voice.muazzinName)
         try {
@@ -91,7 +97,8 @@ class AdhanAlarmService : Service() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CinemaX:AdhanWakeLock").apply {
-                acquire(voice.durationSec * 1000L + 30_000L)
+                val holdDuration = if (takbirOnly) TAKBIR_ONLY_DURATION_MS + 6_000L else voice.durationSec * 1000L + 30_000L
+                acquire(holdDuration)
             }
         } catch (e: Exception) {
             Log.e("AdhanAlarmService", "Error acquiring WakeLock", e)
@@ -104,7 +111,7 @@ class AdhanAlarmService : Service() {
             triggerGentleVibration()
         }
 
-        playAdhan(voice.rawResId, volumePercent)
+        playAdhan(voice.rawResId, volumePercent, takbirOnly)
 
         val overlayIntent = Intent(this, AdhanOverlayActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -140,8 +147,10 @@ class AdhanAlarmService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun playAdhan(rawResId: Int, volumePercent: Int) {
+    private fun playAdhan(rawResId: Int, volumePercent: Int, takbirOnly: Boolean) {
         try {
+            takbirStopRunnable?.let(mainHandler::removeCallbacks)
+            takbirStopRunnable = null
             mediaPlayer?.stop()
             mediaPlayer?.release()
             mediaPlayer = null
@@ -200,6 +209,20 @@ class AdhanAlarmService : Service() {
                     true
                 }
                 start()
+
+                if (takbirOnly) {
+                    val activePlayer = player
+                    val stopTask = Runnable {
+                        if (mediaPlayer === activePlayer) {
+                            try {
+                                if (activePlayer.isPlaying) activePlayer.stop()
+                            } catch (_: Exception) {}
+                            stopSelf()
+                        }
+                    }
+                    takbirStopRunnable = stopTask
+                    mainHandler.postDelayed(stopTask, TAKBIR_ONLY_DURATION_MS)
+                }
             }
         } catch (e: Exception) {
             Log.e("AdhanAlarmService", "Error playing Adhan audio", e)
@@ -290,7 +313,8 @@ class AdhanAlarmService : Service() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
+        takbirStopRunnable?.let(mainHandler::removeCallbacks)
+        takbirStopRunnable = null
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()
@@ -302,5 +326,6 @@ class AdhanAlarmService : Service() {
                 wakeLock?.release()
             }
         } catch (_: Exception) {}
+        super.onDestroy()
     }
 }
