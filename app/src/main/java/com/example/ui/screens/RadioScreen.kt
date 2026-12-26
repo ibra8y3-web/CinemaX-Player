@@ -222,9 +222,11 @@ fun RadioScreen(
         }
     }
 
-    var onlineStations by remember { mutableStateOf<List<RadioStation>>(emptyList()) }
+    var onlineStationsBySource by remember {
+        mutableStateOf<Map<String, List<RadioStation>>>(emptyMap())
+    }
+    var offsetsBySource by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var isSearchingOnline by remember { mutableStateOf(false) }
-    var currentOffset by remember { mutableStateOf(0) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var browseRequestVersion by remember { mutableStateOf(0) }
     var onlineLoadError by remember { mutableStateOf<String?>(null) }
@@ -234,23 +236,30 @@ fun RadioScreen(
     val browseSource = remember(searchQuery, selectedCategory, selectedCountry) {
         createRadioBrowseSource(searchQuery, selectedCountry, selectedCategory)
     }
+    val onlineStations = onlineStationsBySource[browseSource.key].orEmpty()
+    val currentOffset = offsetsBySource[browseSource.key] ?: 0
 
-    // Keep the current list visible until a new request succeeds. A failed mirror must not
-    // replace hundreds of working stations with an empty list.
+    // Cache each search/country/category separately so switching filters never discards
+    // previously loaded pages. Failed mirrors leave the cached stations untouched.
     LaunchedEffect(browseSource.key) {
         val requestVersion = browseRequestVersion + 1
         browseRequestVersion = requestVersion
-        currentOffset = 0
         isLoadingMore = false
-        isSearchingOnline = true
         onlineLoadError = null
 
+        if (onlineStationsBySource.containsKey(browseSource.key)) {
+            isSearchingOnline = false
+            return@LaunchedEffect
+        }
+
+        isSearchingOnline = true
         try {
             val results = browseSource.fetchPage(browseSource.initialLimit, 0)
             if (requestVersion == browseRequestVersion) {
                 if (results.isNotEmpty()) {
-                    onlineStations = results.distinctBy { it.streamUrl }
-                    currentOffset = browseSource.initialLimit
+                    onlineStationsBySource = onlineStationsBySource +
+                            (browseSource.key to results.distinctBy { it.streamUrl })
+                    offsetsBySource = offsetsBySource + (browseSource.key to browseSource.initialLimit)
                 } else {
                     onlineLoadError = "تعذر جلب محطات جديدة الآن؛ احتفظنا بالقائمة الحالية."
                 }
@@ -802,12 +811,15 @@ fun RadioScreen(
                                         val more = source.fetchPage(pageLimit, nextOffset)
                                         if (requestVersion == browseRequestVersion && source.key == browseSource.key) {
                                             if (more.isNotEmpty()) {
-                                                onlineStations = if (nextOffset == 0) {
+                                                val updatedStations = if (nextOffset == 0) {
                                                     more.distinctBy { it.streamUrl }
                                                 } else {
                                                     (onlineStations + more).distinctBy { it.streamUrl }
                                                 }
-                                                currentOffset = nextOffset + pageLimit
+                                                onlineStationsBySource = onlineStationsBySource +
+                                                        (source.key to updatedStations)
+                                                offsetsBySource = offsetsBySource +
+                                                        (source.key to (nextOffset + pageLimit))
                                                 onlineLoadError = null
                                             } else {
                                                 onlineLoadError = "لم يصل المزيد من المحطات من الخادم؛ القائمة الحالية لم تتغير."
