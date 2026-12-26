@@ -936,7 +936,7 @@ private fun AdhanSettingsAndVoicesTabContent(
                             )
                         ) {
                             Text(
-                                "التكبير فقط",
+                                "مطلع الأذان • 9 ثوانٍ",
                                 color = if (takbirOnly) Color(0xFF2EE6A6) else Color(0xFFC3CCE8),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
@@ -948,7 +948,7 @@ private fun AdhanSettingsAndVoicesTabContent(
                     if (takbirOnly) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            "يشغّل مطلع تسجيل المؤذن المختار لمدة 9 ثوانٍ تقريبًا ثم يتوقف تلقائيًا؛ لا يوجد حاليًا ملف تكبير مستقل داخل التطبيق.",
+                            "يشغّل أول 9 ثوانٍ تقريبًا من تسجيل المؤذن المختار ثم يتوقف. هذا اختصار زمني وليس تسجيلاً مستقلاً لعبارة «الله أكبر الله أكبر» فقط.",
                             color = Color(0xFFA9B4D6),
                             fontSize = 10.sp
                         )
